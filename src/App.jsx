@@ -343,7 +343,7 @@ function esHoy(ts) {
 // ─── Autenticación (mismo contrato que Golf B Máster) ─────────────────
 // Colección "Usuarios" en la raíz de Firestore (NO dentro de clubes/),
 // documento indexado por UID de Firebase Auth, con un campo "role".
-const ROLES_PERMITIDOS_PROSHOP = ["proshop", "recepcion", "superadmin"];
+const ROLES_PERMITIDOS_PROSHOP = ["proshop", "recepcion", "responsable_recepcion", "superadmin"];
 function docUsuario(uid) { return doc(db, "Usuarios", uid); }
 
 function useAuthProshop() {
@@ -635,7 +635,11 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
             </div>
           ); })}
         </nav>
-        <AppSwitcher actual="proshop" />
+        {userRole === "superadmin" ? <AppSwitcher actual="proshop" /> : (userRole === "recepcion" || userRole === "responsable_recepcion") && (
+          <a href="https://recepciongcr.golfb.es/" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium" style={{ background: "#7C2A35", color: "#fff" }}>
+            <ClipboardCheck size={16} /> Volver a Recepción
+          </a>
+        )}
         {currentUser && (
           <div className="px-6 py-3.5 border-t border-white/[0.08] flex items-center justify-between gap-2">
             <div className="min-w-0">
