@@ -3,18 +3,20 @@ import { initializeApp, deleteApp } from "firebase/app";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
 import {
   getFirestore, collection, doc, setDoc, getDoc, addDoc, deleteDoc, updateDoc,
-  onSnapshot, serverTimestamp, query, orderBy, Timestamp, runTransaction,
+  onSnapshot, serverTimestamp, query, orderBy, Timestamp, runTransaction, increment,
 } from "firebase/firestore";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
   sendPasswordResetEmail, createUserWithEmailAndPassword,
 } from "firebase/auth";
+import { getStorage, ref as refStorage, uploadBytes, getDownloadURL } from "firebase/storage";
 import { BookOpen,
   Calendar, LayoutDashboard, Clock, Package, ShoppingCart, Tag, Users,
   Plus, Pencil, Trash2, X, Menu, LogIn, LogOut, KeyRound,
   Minus, Trash, Receipt, AlertTriangle,
   GraduationCap, Wrench, Wallet, Home, Banknote, Lock, Unlock,
   Mail, UserPlus, Shield, Loader2, Settings2, AlertOctagon, ClipboardCheck,
+  Globe, ImagePlus, Star,
 } from "lucide-react";
 
 // ─── Firebase Config ───────────────────────────────────────────────
@@ -38,6 +40,7 @@ try {
 } catch (e) { console.warn("App Check:", e); }
 const db = getFirestore(app);
 const auth = getAuth(app);
+const storage = getStorage(app);
 
 // Crea una cuenta de email/contraseña para un empleado usando una
 // instancia de Firebase SECUNDARIA — así el superadmin que está
@@ -530,6 +533,9 @@ const NAV_GROUPS = [
     { id: "historial", label: "Historial de ventas", Icon: Receipt },
     { id: "fichajes", label: "Fichajes", Icon: Clock },
   ]},
+  { label: "Tienda online", items: [
+    { id: "pedidos_web", label: "Pedidos web", Icon: ShoppingCart, soloSuper: true },
+  ]},
   { label: "Catálogo", items: [
     { id: "productos", label: "Productos", Icon: Package },
     { id: "ofertas", label: "Ofertas", Icon: Tag },
@@ -547,7 +553,7 @@ const GOLFB_APPS = [
   { id: "recepcion", nombre: "Recepción", color: "#7C2A35", url: "https://recepciongcr.golfb.es/", Icon: ClipboardCheck },
   { id: "proshop", nombre: "Proshop", color: "#2E6DA4", url: "https://proshop.golfb.es/", Icon: ShoppingCart },
   { id: "finanzas", nombre: "Finanzas", color: "#8E969E", url: "https://finanzas.golfb.es/", Icon: Wallet },
-  { id: "master", nombre: "Golf B Máster", color: "#C9A227", url: "https://golfb.es/", Icon: Home },
+  { id: "master", nombre: "Golf B Máster", color: "#C9A227", url: "https://master.golfb.es/", Icon: Home },
 ];
 function AppSwitcher({ actual }) {
   return (
@@ -1160,17 +1166,144 @@ function Caja({ caja, ventas, empleados }) {
 // ════════════════════════════════════════════════════════════════════
 // PRODUCTOS
 // ════════════════════════════════════════════════════════════════════
+// ─── Tienda online (shopgolf.eu) ─────────────────────────────────────
+const SECCIONES_WEB = [
+  ["palos", "Palos"], ["bolas", "Bolas"], ["guantes", "Guantes"], ["calzado", "Calzado"],
+  ["ropa", "Ropa"], ["gorras", "Gorras"], ["gps", "GPS y medidores"], ["carros", "Carros"],
+  ["bolsas", "Bolsas"], ["junior", "Junior"], ["entrenamiento", "Entrenamiento"],
+  ["accesorios", "Accesorios"], ["taller", "Grips y varillas"], ["club", "Ropa oficial del club"],
+];
+const WEB_VACIO = { publicar: false, nombre: "", seccion: "accesorios", marca: "", precioAnterior: "", nuevo: false, pedible: true, descripcion: "", fotos: [] };
+
+// Reduce la foto (máx. 1200 px, JPG) antes de subirla, para que la web cargue rápido.
+async function comprimirFoto(file, max = 1200) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = mal; i.src = url; });
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.85));
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function SeccionTiendaOnline({ web, setWeb, productoId, nombreTPV, precioTPV }) {
+  const [subiendo, setSubiendo] = useState(false);
+  const [error, setError] = useState("");
+  const fotos = web.fotos || [];
+
+  async function subir(e) {
+    const archivos = [...(e.target.files || [])];
+    e.target.value = "";
+    if (!archivos.length) return;
+    setSubiendo(true); setError("");
+    try {
+      const nuevas = [];
+      for (const a of archivos.slice(0, 8 - fotos.length)) {
+        const blob = await comprimirFoto(a);
+        const r = refStorage(storage, `tienda/productos/${productoId}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`);
+        await uploadBytes(r, blob, { contentType: "image/jpeg", cacheControl: "public, max-age=31536000" });
+        nuevas.push(await getDownloadURL(r));
+      }
+      setWeb((w) => ({ ...w, fotos: [...(w.fotos || []), ...nuevas] }));
+    } catch (err) {
+      console.error(err);
+      setError("No se ha podido subir la foto. Prueba con otra imagen (JPG o PNG).");
+    } finally { setSubiendo(false); }
+  }
+  const quitar = (i) => setWeb({ ...web, fotos: fotos.filter((_, k) => k !== i) });
+  const principal = (i) => setWeb({ ...web, fotos: [fotos[i], ...fotos.filter((_, k) => k !== i)] });
+
+  return (
+    <div className="mt-2 mb-4 rounded-2xl border border-[#E1E8F0] bg-[#F7FAFD] p-4">
+      <div className="flex items-center justify-between gap-3 mb-3">
+        <div className="flex items-center gap-2 font-semibold text-[#1C3550]"><Globe size={17} /> Tienda online (shopgolf.eu)</div>
+        <label className="flex items-center gap-2 cursor-pointer select-none">
+          <input type="checkbox" className="w-5 h-5 accent-[#2E6DA4]" checked={!!web.publicar} onChange={(e) => setWeb({ ...web, publicar: e.target.checked })} />
+          <span className={cx("text-sm font-medium", web.publicar ? "text-[#2E7D4F]" : "text-[#5B6B7E]")}>{web.publicar ? "Se vende en la web" : "No sale en la web"}</span>
+        </label>
+      </div>
+
+      {web.publicar && (
+        <>
+          <div className="mb-4">
+            <span className="block text-[13px] font-medium text-[#1C3550] mb-1.5">Fotos (la primera es la principal)</span>
+            <div className="flex flex-wrap gap-2.5">
+              {fotos.map((f, i) => (
+                <div key={f} className={cx("relative w-24 h-24 rounded-xl overflow-hidden bg-white border-2", i === 0 ? "border-[#2E6DA4]" : "border-[#E1E8F0]")}>
+                  <img src={f} alt="" className="w-full h-full object-contain" />
+                  <button type="button" title="Quitar foto" onClick={() => quitar(i)} className="absolute top-1 right-1 bg-white/90 rounded-full p-1 text-[#C64B3F] shadow"><X size={13} /></button>
+                  {i > 0 && <button type="button" title="Hacer principal" onClick={() => principal(i)} className="absolute bottom-1 left-1 bg-white/90 rounded-full p-1 text-[#A97B24] shadow"><Star size={13} /></button>}
+                </div>
+              ))}
+              {fotos.length < 8 && (
+                <label className={cx("w-24 h-24 rounded-xl border-2 border-dashed border-[#B8C7D8] flex flex-col items-center justify-center gap-1 text-xs text-[#2E6DA4] bg-white", subiendo ? "opacity-60" : "cursor-pointer hover:bg-[#EDF2F8]")}>
+                  {subiendo ? <Loader2 size={20} className="animate-spin" /> : <ImagePlus size={20} />}
+                  {subiendo ? "Subiendo…" : "Añadir foto"}
+                  <input type="file" accept="image/*" multiple className="hidden" disabled={subiendo} onChange={subir} />
+                </label>
+              )}
+            </div>
+            {error && <p className="text-xs text-[#C64B3F] mt-2">{error}</p>}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
+            <Field label="Nombre en la web (si lo dejas vacío, usa el del TPV)">
+              <input className={inputCls} placeholder={nombreTPV} value={web.nombre} onChange={(e) => setWeb({ ...web, nombre: e.target.value })} />
+            </Field>
+            <Field label="Sección de la web">
+              <select className={inputCls} value={web.seccion} onChange={(e) => setWeb({ ...web, seccion: e.target.value })}>
+                {SECCIONES_WEB.map(([id, n]) => <option key={id} value={id}>{n}</option>)}
+              </select>
+            </Field>
+            <Field label="Marca">
+              <input className={inputCls} value={web.marca} onChange={(e) => setWeb({ ...web, marca: e.target.value })} />
+            </Field>
+            <Field label={`Precio anterior tachado, IVA incl. (opcional, mayor de ${euros(precioTPV)})`}>
+              <input type="number" step="0.01" className={inputCls} value={web.precioAnterior ?? ""} onChange={(e) => setWeb({ ...web, precioAnterior: e.target.value })} />
+            </Field>
+          </div>
+          <Field label="Descripción para la web (opcional)">
+            <textarea rows={3} className={inputCls} value={web.descripcion} onChange={(e) => setWeb({ ...web, descripcion: e.target.value })} />
+          </Field>
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            <label className="flex items-center gap-2 text-sm text-[#1C3550] cursor-pointer">
+              <input type="checkbox" className="w-4 h-4 accent-[#2E6DA4]" checked={!!web.nuevo} onChange={(e) => setWeb({ ...web, nuevo: e.target.checked })} /> Marcar como novedad
+            </label>
+            <label className="flex items-center gap-2 text-sm text-[#1C3550] cursor-pointer">
+              <input type="checkbox" className="w-4 h-4 accent-[#2E6DA4]" checked={web.pedible !== false} onChange={(e) => setWeb({ ...web, pedible: e.target.checked })} /> Se puede pedir sin stock (72/120 h)
+            </label>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function ModalProducto({ open, onClose, producto, categorias }) {
-  const vacio = { nombre: "", categoria: categorias[0]?.nombre || "", precioVentaSinIVA: "", porcentajeIVA: IVA_DEFECTO, codigoBarras: "", stockActual: 0, stockMinimo: 3, unidad: "ud", proveedor: "", activo: true };
+  const vacio = { nombre: "", categoria: categorias[0]?.nombre || "", precioVentaSinIVA: "", porcentajeIVA: IVA_DEFECTO, codigoBarras: "", stockActual: 0, stockMinimo: 3, unidad: "ud", proveedor: "", activo: true, web: WEB_VACIO };
   const [form, setForm] = useState(vacio);
-  useEffect(() => { setForm(producto ? { ...vacio, ...producto } : vacio); }, [producto, open]);
+  const [idNuevo] = useState(() => doc(coleccionClub("proshop_productos")).id);
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => { setForm(producto ? { ...vacio, ...producto, web: { ...WEB_VACIO, ...(producto.web || {}) } } : vacio); }, [producto, open]);
+  const productoId = producto?.id || idNuevo;
+  const precioConIVA = (Number(form.precioVentaSinIVA) || 0) * (1 + (Number(form.porcentajeIVA) || 0) / 100);
 
   async function guardar() {
-    if (!form.nombre.trim()) return;
-    const data = { ...form, precioVentaSinIVA: Number(form.precioVentaSinIVA) || 0, porcentajeIVA: Number(form.porcentajeIVA) || 0, stockActual: Number(form.stockActual) || 0, stockMinimo: Number(form.stockMinimo) || 0 };
-    if (producto) await actualizarDoc("proshop_productos", producto.id, data);
-    else await crearDoc("proshop_productos", data);
-    onClose();
+    if (!form.nombre.trim() || guardando) return;
+    setGuardando(true);
+    try {
+      const pa = Number(form.web?.precioAnterior) || null;
+      const web = { ...WEB_VACIO, ...(form.web || {}), precioAnterior: pa && pa > 0 ? pa : null };
+      const data = { ...form, web, precioVentaSinIVA: Number(form.precioVentaSinIVA) || 0, porcentajeIVA: Number(form.porcentajeIVA) || 0, stockActual: Number(form.stockActual) || 0, stockMinimo: Number(form.stockMinimo) || 0 };
+      delete data.id;
+      if (producto) await actualizarDoc("proshop_productos", producto.id, data);
+      else await setDoc(docClub("proshop_productos", productoId), { ...data, creadoEn: serverTimestamp() });
+      onClose();
+    } finally { setGuardando(false); }
   }
 
   return (
@@ -1203,7 +1336,8 @@ function ModalProducto({ open, onClose, producto, categorias }) {
           <input type="number" className={inputCls} value={form.stockMinimo} onChange={(e) => setForm({ ...form, stockMinimo: e.target.value })} />
         </Field>
       </div>
-      <div className="pt-2"><BotonPrimario onClick={guardar}>Guardar producto</BotonPrimario></div>
+      <SeccionTiendaOnline web={form.web || WEB_VACIO} setWeb={(upd) => setForm((f) => ({ ...f, web: typeof upd === "function" ? upd(f.web || WEB_VACIO) : upd }))} productoId={productoId} nombreTPV={form.nombre} precioTPV={precioConIVA} />
+      <div className="pt-2"><BotonPrimario onClick={guardar} disabled={guardando}>{guardando ? "Guardando…" : "Guardar producto"}</BotonPrimario></div>
     </Modal>
   );
 }
@@ -1247,6 +1381,7 @@ function Productos({ productos, categorias }) {
                     <div className="flex items-center gap-3">
                       <Avatar nombre={p.nombre} />
                       <span className="text-[#1C3550] font-medium">{p.nombre}</span>
+                      {p.web?.publicar && <Badge tone={p.web?.fotos?.length ? "verde" : "dorado"}>{p.web?.fotos?.length ? "Web" : "Web · sin foto"}</Badge>}
                     </div>
                   </td>
                   <td className="px-5 py-3 text-[#5B6B7E]">{p.categoria}</td>
@@ -1320,7 +1455,7 @@ function TPV({ productos, empleados, siguienteTicket }) {
       })),
     });
     for (const l of lineas) {
-      await actualizarDoc("proshop_productos", l.producto.id, { stockActual: Math.max(0, (l.producto.stockActual || 0) - l.cantidad) });
+      await actualizarDoc("proshop_productos", l.producto.id, { stockActual: increment(-l.cantidad) });
       await crearDoc("proshop_movimientosStock", { productoId: l.producto.id, tipo: "venta", cantidad: -l.cantidad, motivo: `Venta #${numeroTicket}`, empleadoId });
     }
     setCarrito([]);
@@ -1460,6 +1595,223 @@ function HistorialVentas({ ventas }) {
               <div className="flex justify-between text-[#5B6B7E]"><span>IVA</span><span>{euros(abierta.cuotaIVATotal)}</span></div>
               <div className="flex justify-between font-semibold" style={{ color: PRIMARY }}><span>Total</span><span>{euros(abierta.total)}</span></div>
             </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════
+// PEDIDOS WEB (tienda online shopgolf.eu) — solo superadmin
+// Lee la colección tienda_pedidos (fuera del club). Los pedidos los crea
+// y marca como pagados el servidor (Cloud Functions + Redsys). Desde aquí
+// solo se cambia el estado de envío; al marcar "enviado" o "listo para
+// recoger" el cliente recibe un email automático.
+// ════════════════════════════════════════════════════════════════════
+const ESTADOS_ENVIO = {
+  por_preparar: { label: "Por preparar", tone: "ambar" },
+  pedido_proveedor: { label: "Pedido al proveedor", tone: "dorado" },
+  listo_recogida: { label: "Listo para recoger", tone: "verde" },
+  enviado: { label: "Enviado", tone: "verde" },
+  entregado: { label: "Entregado", tone: "neutral" },
+};
+
+// Empresas de transporte (el enlace de seguimiento se manda al cliente por email)
+const TRANSPORTISTAS = ["Correos", "Correos Express", "SEUR", "GLS", "MRW", "Nacex", "DHL", "UPS", "Envialia", "CTT", "Otra"];
+
+function usePedidosWeb() {
+  const [datos, setDatos] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  useEffect(() => {
+    const q = query(collection(db, "tienda_pedidos"), orderBy("creadoEn", "desc"));
+    const unsub = onSnapshot(q, (snap) => {
+      setDatos(snap.docs.map((d) => ({ ...d.data(), id: d.id })));
+      setCargando(false);
+    }, (err) => { console.error("Error leyendo tienda_pedidos:", err); setCargando(false); });
+    return () => unsub();
+  }, []);
+  return { datos, cargando };
+}
+
+function PedidosWeb() {
+  const pedidos = usePedidosWeb();
+  const [filtro, setFiltro] = useState("pendientes");
+  const [abierto, setAbierto] = useState(null);
+  const [seguimiento, setSeguimiento] = useState("");
+  const [transportista, setTransportista] = useState("");
+  const [guardando, setGuardando] = useState(false);
+
+  const pagados = pedidos.datos.filter((p) => p.estado === "pagado");
+  const filtros = {
+    pendientes: { label: "Pendientes", f: (p) => p.estado === "pagado" && ["por_preparar", "pedido_proveedor"].includes(p.estadoEnvio || "por_preparar") },
+    listos: { label: "Enviados / para recoger", f: (p) => p.estado === "pagado" && ["enviado", "listo_recogida"].includes(p.estadoEnvio) },
+    entregados: { label: "Entregados", f: (p) => p.estado === "pagado" && p.estadoEnvio === "entregado" },
+    todos: { label: "Todos los pagados", f: (p) => p.estado === "pagado" },
+    fallidos: { label: "Sin pagar / fallidos", f: (p) => p.estado !== "pagado" },
+  };
+  const lista = pedidos.datos.filter(filtros[filtro].f);
+  const cuenta = (k) => pedidos.datos.filter(filtros[k].f).length;
+
+  const ped = abierto ? pedidos.datos.find((p) => p.id === abierto) : null;
+  const totalReal = pagados.filter((p) => p.modo === "real").reduce((s, p) => s + (p.total || 0), 0);
+
+  const cambiarEstado = async (estadoEnvio) => {
+    if (!ped) return;
+    setGuardando(true);
+    try {
+      const datos = { estadoEnvio, [`historialEnvio.${estadoEnvio}`]: serverTimestamp() };
+      if (estadoEnvio === "enviado") {
+        if (!transportista) { alert("Elige la empresa de transporte."); setGuardando(false); return; }
+        datos.transportista = transportista;
+        datos.seguimiento = seguimiento.trim();
+      }
+      await updateDoc(doc(db, "tienda_pedidos", ped.id), datos);
+      setSeguimiento("");
+      setTransportista("");
+    } catch (e) {
+      alert("No se ha podido guardar: " + e.message);
+    }
+    setGuardando(false);
+  };
+
+  // Base imponible del pedido (sin IVA) para calcular el margen
+  const baseSinIVA = (p) => (p.lineas || []).reduce((s, l) => s + (l.total || 0) / (1 + (l.porcentajeIVA || 21) / 100), 0);
+
+  return (
+    <div>
+      <Cabecera titulo="Pedidos web" subtitulo="Pedidos de la tienda online shopgolf.eu, pagados con tarjeta o Bizum." />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+        <TarjetaStat titulo="Pendientes de preparar" valor={cuenta("pendientes")} subtitulo="Pagados y sin enviar" Icon={Package} />
+        <TarjetaStat titulo="Pedidos pagados" valor={pagados.length} subtitulo="Desde que abrió la tienda" Icon={ShoppingCart} />
+        <TarjetaStat titulo="Vendido (cobro real)" valor={euros(totalReal)} subtitulo="Sin contar pruebas" Icon={Banknote} />
+      </div>
+
+      <div className="flex flex-wrap gap-2 mb-6">
+        {Object.entries(filtros).map(([k, v]) => (
+          <PillFiltro key={k} activo={filtro === k} onClick={() => setFiltro(k)}>{v.label} ({cuenta(k)})</PillFiltro>
+        ))}
+      </div>
+
+      {pedidos.cargando ? (
+        <Tarjeta className="p-8 text-center text-[#5B6B7E]">Cargando pedidos…</Tarjeta>
+      ) : lista.length === 0 ? (
+        <Tarjeta className="p-8 text-center text-[#5B6B7E]">No hay pedidos en esta lista.</Tarjeta>
+      ) : (
+        <div className="space-y-3">
+          {lista.map((p) => {
+            const est = ESTADOS_ENVIO[p.estadoEnvio || "por_preparar"];
+            const bajoPedido = (p.lineas || []).some((l) => !l.enStock);
+            return (
+              <Tarjeta key={p.id} onClick={() => setAbierto(p.id)} className="p-5">
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+                  <div className="min-w-[150px]">
+                    <div className="font-semibold text-[#1C3550]">#{p.numero}</div>
+                    <div className="text-xs text-[#5B6B7E] mt-1">{fechaCorta(p.creadoEn)} · {horaCorta(p.creadoEn)}</div>
+                  </div>
+                  <div className="flex-1 min-w-[180px]">
+                    <div className="text-[#1C3550] font-medium">{p.cliente?.nombre}</div>
+                    <div className="text-xs text-[#5B6B7E] mt-1">
+                      {(p.lineas || []).reduce((s, l) => s + l.cantidad, 0)} artículo(s) · {p.entrega === "recogida" ? "Recogida en club" : `Envío a ${p.cliente?.ciudad || ""}`}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {p.modo === "pruebas" && <Badge tone="ambar">PRUEBA</Badge>}
+                    {p.estado !== "pagado" ? <Badge tone="rojo">{p.estado === "pendiente_pago" ? "Sin pagar" : "Pago fallido"}</Badge> : <Badge tone={est.tone}>{est.label}</Badge>}
+                    {p.estado === "pagado" && bajoPedido && p.estadoEnvio === "por_preparar" && <Badge tone="rojo">Pedir al proveedor</Badge>}
+                  </div>
+                  <div className="text-lg font-semibold min-w-[90px] text-right" style={{ color: PRIMARY }}>{euros(p.total)}</div>
+                </div>
+              </Tarjeta>
+            );
+          })}
+        </div>
+      )}
+
+      <Modal open={!!ped} onClose={() => { setAbierto(null); setSeguimiento(""); setTransportista(""); }} title={ped ? `Pedido #${ped.numero}` : ""} wide>
+        {ped && (
+          <div className="text-sm">
+            <div className="flex flex-wrap gap-2 mb-5">
+              {ped.modo === "pruebas" && <Badge tone="ambar">PRUEBA (sin dinero real)</Badge>}
+              <Badge>{ped.metodo === "bizum" ? "Bizum" : "Tarjeta"}</Badge>
+              <Badge>{ped.entrega === "recogida" ? "Recogida en club" : "Envío a domicilio"}</Badge>
+              {ped.estado === "pagado" && <Badge tone={ESTADOS_ENVIO[ped.estadoEnvio || "por_preparar"].tone}>{ESTADOS_ENVIO[ped.estadoEnvio || "por_preparar"].label}</Badge>}
+            </div>
+
+            <div className="grid md:grid-cols-2 gap-6 mb-6">
+              <div>
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6B7E] mb-2">Cliente</h3>
+                <p className="text-[#1C3550] font-medium">{ped.cliente?.nombre}</p>
+                <p className="text-[#5B6B7E] mt-1">{ped.cliente?.email}</p>
+                <p className="text-[#5B6B7E]">{ped.cliente?.telefono}</p>
+                {ped.cliente?.notas && <p className="mt-3 p-3 rounded-xl bg-[#FBF3E1] text-[#7A5A1C]"><b>Notas:</b> {ped.cliente.notas}</p>}
+              </div>
+              <div>
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6B7E] mb-2">Entrega</h3>
+                {ped.entrega === "recogida" ? (
+                  <p className="text-[#1C3550]">Recoge en Golf Ciudad Real</p>
+                ) : (
+                  <p className="text-[#1C3550] leading-relaxed">{ped.cliente?.direccion}<br />{ped.cliente?.cp} {ped.cliente?.ciudad}<br />{ped.cliente?.provincia}</p>
+                )}
+                <p className="text-[#5B6B7E] mt-2">Plazo prometido: {ped.plazo}</p>
+                {ped.transportista && <p className="text-[#5B6B7E] mt-1">Transporte: <b className="text-[#1C3550]">{ped.transportista}</b></p>}
+                {ped.seguimiento && <p className="text-[#5B6B7E] mt-1">Seguimiento: <b className="text-[#1C3550]">{ped.seguimiento}</b></p>}
+              </div>
+            </div>
+
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6B7E] mb-2">Artículos</h3>
+            <div className="rounded-xl border border-[#E1E8F0] divide-y divide-[#E1E8F0] mb-4">
+              {(ped.lineas || []).map((l, i) => (
+                <div key={i} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div>
+                    <span className="text-[#1C3550] font-medium">{l.cantidad} × {l.nombre}</span>
+                    {l.talla && <span className="text-[#5B6B7E]"> · {l.talla}</span>}
+                    <div className="mt-1">{l.enStock ? <Badge tone="verde">En stock</Badge> : <Badge tone="rojo">Pedir al proveedor</Badge>}</div>
+                  </div>
+                  <span className="text-[#1C3550] whitespace-nowrap">{euros(l.total)}</span>
+                </div>
+              ))}
+              <div className="flex justify-between px-4 py-3 text-[#5B6B7E]"><span>Envío</span><span>{ped.envio ? euros(ped.envio) : "Gratis"}</span></div>
+              <div className="flex justify-between px-4 py-3 font-semibold text-base" style={{ color: PRIMARY }}><span>Total pagado</span><span>{euros(ped.total)}</span></div>
+            </div>
+
+            {ped.margen && (
+              <p className="text-[#5B6B7E] mb-6">
+                Coste de los artículos: <b className="text-[#1C3550]">{euros(ped.margen.costeNeto)}</b> · Margen (sin IVA ni envío): <b className="text-[#1C3550]">{euros(baseSinIVA(ped) - ped.margen.costeNeto)}</b>
+                {ped.margen.lineasSinCoste > 0 && ` · ${ped.margen.lineasSinCoste} artículo(s) sin coste registrado`}
+              </p>
+            )}
+
+            {ped.estado === "pagado" && (
+              <div className="border-t border-[#E1E8F0] pt-5">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6B7E] mb-3">Cambiar estado</h3>
+                {ped.entrega !== "recogida" && ped.estadoEnvio !== "enviado" && ped.estadoEnvio !== "entregado" && (
+                  <div className="grid sm:grid-cols-2 gap-x-4">
+                    <Field label="Empresa de transporte *">
+                      <select className={inputCls} value={transportista} onChange={(e) => setTransportista(e.target.value)}>
+                        <option value="">Elige…</option>
+                        {TRANSPORTISTAS.map((t) => <option key={t} value={t}>{t}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="Nº de seguimiento">
+                      <input className={inputCls} value={seguimiento} onChange={(e) => setSeguimiento(e.target.value)} placeholder="Ej.: 1234567890" />
+                    </Field>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {(ped.lineas || []).some((l) => !l.enStock) && ped.estadoEnvio === "por_preparar" && (
+                    <BotonSecundario icon={Package} onClick={() => cambiarEstado("pedido_proveedor")}>Ya lo he pedido al proveedor</BotonSecundario>
+                  )}
+                  {ped.entrega === "recogida" ? (
+                    <BotonPrimario icon={Package} disabled={guardando || ped.estadoEnvio === "listo_recogida"} onClick={() => cambiarEstado("listo_recogida")}>Listo para recoger (avisa al cliente)</BotonPrimario>
+                  ) : (
+                    <BotonPrimario icon={Mail} disabled={guardando || ped.estadoEnvio === "enviado"} onClick={() => cambiarEstado("enviado")}>Marcar enviado (avisa al cliente)</BotonPrimario>
+                  )}
+                  <BotonSecundario icon={ClipboardCheck} onClick={() => cambiarEstado("entregado")}>Entregado</BotonSecundario>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </Modal>
@@ -2291,7 +2643,7 @@ export default function App() {
   const titulos = {
     panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas",
     fichajes: "Fichajes", productos: "Productos", ofertas: "Ofertas", equipo: "Equipo",
-    ajustes: "Ajustes", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
+    ajustes: "Ajustes", pedidos_web: "Pedidos web", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
   };
 
   if (cargandoAuth) return <CargandoAuth />;
@@ -2326,6 +2678,7 @@ export default function App() {
           {vista === "ventas" && <TPV productos={productos} empleados={empleados} siguienteTicket={siguienteTicket} />}
           {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} />}
           {vista === "historial" && <HistorialVentas ventas={ventas} />}
+          {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb />}
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
           {vista === "productos" && <Productos productos={productos} categorias={categorias} />}
           {vista === "ofertas" && <Ofertas ofertas={ofertas} productos={productos} />}
