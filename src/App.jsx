@@ -539,6 +539,7 @@ const NAV_GROUPS = [
   { label: "Catálogo", items: [
     { id: "productos", label: "Productos", Icon: Package },
     { id: "ofertas", label: "Ofertas", Icon: Tag },
+    { id: "inventario", label: "Inventario", Icon: ClipboardCheck },
   ]},
   { label: "Sistema", items: [
     { id: "equipo", label: "Equipo", Icon: Users },
@@ -2624,6 +2625,304 @@ function MisTareasVista({ db, F, ink = "#f3f6f4", soft = "#c9d3cc" }) {
   );
 }
 
+// ═══════════════════════════════════════════════════════════════════
+// INVENTARIOS — recuentos de stock
+//  · Semanal aleatorio: cada lunes se genera solo un recuento de N
+//    productos al azar (prioriza los que hace más tiempo que no se cuentan).
+//  · Programados: por familia (categoría) o completo, en la fecha que se
+//    elija, una vez o repitiendo cada mes / trimestre.
+//  · Manuales: el superadmin puede lanzar uno cuando quiera.
+//  Recepción/Proshop cuentan y finalizan; el superadmin revisa las
+//  diferencias y aplica los ajustes de stock.
+// ═══════════════════════════════════════════════════════════════════
+const INV_COL = "proshop_inventarios";
+const INV_PROG = "proshop_inventario_prog";
+function lunesDe(d = new Date()) { const x = new Date(d); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+function sumarPeriodo(iso, rep) {
+  const d = new Date(iso + "T12:00:00");
+  if (rep === "semanal") d.setDate(d.getDate() + 7);
+  else if (rep === "mensual") d.setMonth(d.getMonth() + 1);
+  else if (rep === "trimestral") d.setMonth(d.getMonth() + 3);
+  else if (rep === "anual") d.setFullYear(d.getFullYear() + 1);
+  return fechaId(d);
+}
+function fechaInv(iso) { return iso ? new Date(iso + "T12:00:00").toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric" }) : "—"; }
+function itemsDe(lista) {
+  return lista.map((p) => ({ id: p.id, nombre: p.nombre || "", categoria: p.categoria || "", codigo: p.codigoBarras || "", precio: Number(p.precioVentaSinIVA) || 0, stockSistema: Number(p.stockActual) || 0, contado: null }));
+}
+function barajar(a) { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; }
+
+// Crea un inventario con ID fijo solo si no existe (evita duplicados si dos personas abren la app a la vez)
+async function crearInventarioSiNoExiste(id, data) {
+  await runTransaction(db, async (tx) => {
+    const ref = docClub(INV_COL, id);
+    const s = await tx.get(ref);
+    if (s.exists()) return;
+    tx.set(ref, { ...data, creadoEn: serverTimestamp() });
+  });
+}
+
+// Genera automáticamente el semanal y los programados vencidos. Se ejecuta al abrir la app.
+function useInventariosAuto(productos, inventarios, programas) {
+  useEffect(() => {
+    if (productos.cargando || inventarios.cargando || programas.cargando) return;
+    const activos = productos.datos.filter((p) => p.activo !== false);
+    if (!activos.length) return;
+    const hoy = fechaId();
+    // 1) Semanal aleatorio (cada lunes)
+    const cfg = programas.datos.find((p) => p.id === "semanal") || { activo: true, cantidad: 20 };
+    if (cfg.activo !== false) {
+      const lunes = fechaId(lunesDe());
+      const id = "sem-" + lunes;
+      if (!inventarios.datos.some((i) => i.id === id)) {
+        // prioriza los que hace más tiempo que no se cuentan
+        const ultimo = {};
+        inventarios.datos.forEach((inv) => (inv.items || []).forEach((it) => { if (it.contado != null && (!ultimo[it.id] || ultimo[it.id] < inv.fecha)) ultimo[it.id] = inv.fecha; }));
+        const orden = barajar(activos).sort((a, b) => (ultimo[a.id] || "0").localeCompare(ultimo[b.id] || "0"));
+        const n = Math.max(1, Math.min(Number(cfg.cantidad) || 20, orden.length));
+        crearInventarioSiNoExiste(id, { tipo: "aleatorio", titulo: "Recuento semanal aleatorio", fecha: lunes, estado: "pendiente", items: itemsDe(orden.slice(0, n)) }).catch((e) => console.warn("inventario semanal:", e));
+      }
+    }
+    // 2) Programados vencidos
+    programas.datos.filter((p) => p.id !== "semanal" && p.activo !== false && p.fecha && p.fecha <= hoy).forEach(async (p) => {
+      const id = "prog-" + p.id + "-" + p.fecha;
+      const lista = p.tipo === "familia" ? activos.filter((x) => (x.categoria || "") === p.familia) : activos;
+      try {
+        if (!inventarios.datos.some((i) => i.id === id) && lista.length)
+          await crearInventarioSiNoExiste(id, { tipo: p.tipo, familia: p.familia || "", titulo: p.tipo === "familia" ? "Inventario de " + p.familia : "Inventario completo", fecha: p.fecha, estado: "pendiente", progId: p.id, items: itemsDe(lista) });
+        if (p.repetir && p.repetir !== "no") { let f = p.fecha; while (f <= hoy) f = sumarPeriodo(f, p.repetir); await actualizarDoc(INV_PROG, p.id, { fecha: f }); }
+        else await actualizarDoc(INV_PROG, p.id, { activo: false, generado: true });
+      } catch (e) { console.warn("inventario programado:", e); }
+    });
+  }, [productos.cargando, inventarios.cargando, programas.cargando, productos.datos.length, inventarios.datos.length, programas.datos]);
+}
+
+function Inventarios({ productos, categorias, inventarios, programas, userRole, currentUser }) {
+  const esSuper = userRole === "superadmin";
+  const [abierto, setAbierto] = useState(null);
+  const [filtro, setFiltro] = useState("pendientes");
+  const [modalNuevo, setModalNuevo] = useState(false);
+  const [modalProg, setModalProg] = useState(false);
+  const lista = inventarios.datos.slice().sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
+  const visibles = lista.filter((i) => filtro === "todos" || (filtro === "pendientes" ? i.estado === "pendiente" : i.estado !== "pendiente"));
+  const inv = abierto && inventarios.datos.find((i) => i.id === abierto);
+  const familias = [...new Set([...(categorias.datos || []).map((c) => c.nombre), ...productos.datos.map((p) => p.categoria)].filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
+  const semanal = programas.datos.find((p) => p.id === "semanal") || { activo: true, cantidad: 20 };
+  const progs = programas.datos.filter((p) => p.id !== "semanal" && p.activo !== false);
+
+  if (inv) return <RecuentoInventario inv={inv} productos={productos} esSuper={esSuper} currentUser={currentUser} onVolver={() => setAbierto(null)} />;
+
+  const resumen = (i) => {
+    const its = i.items || [];
+    const contados = its.filter((x) => x.contado != null).length;
+    const dif = its.filter((x) => x.contado != null && x.contado !== x.stockSistema);
+    return { total: its.length, contados, dif: dif.length, uds: dif.reduce((s, x) => s + (x.contado - x.stockSistema), 0), valor: dif.reduce((s, x) => s + (x.contado - x.stockSistema) * x.precio, 0) };
+  };
+
+  return (
+    <div>
+      <Cabecera titulo="Inventario" subtitulo="Recuentos de stock: semanal aleatorio cada lunes, por familia o completos en la fecha que elijas.">
+        {esSuper && <div className="flex gap-2 flex-wrap">
+          <BotonSecundario onClick={() => setModalProg(true)} icon={Calendar}>Programar</BotonSecundario>
+          <BotonPrimario onClick={() => setModalNuevo(true)}>Nuevo recuento</BotonPrimario>
+        </div>}
+      </Cabecera>
+
+      {esSuper && (
+        <Tarjeta className="p-4 mb-6">
+          <p className="text-sm font-semibold text-[#1C3550] mb-2">Programación</p>
+          <div className="text-sm text-[#5C6C80] space-y-1">
+            <p>🔀 <b>Semanal aleatorio</b>: {semanal.activo === false ? "desactivado" : `cada lunes, ${semanal.cantidad || 20} productos al azar`} · <button className="underline text-[#2E6DA4]" onClick={() => setModalProg(true)}>cambiar</button></p>
+            {progs.map((p) => (
+              <p key={p.id} className="flex items-center gap-2 flex-wrap">📦 <b>{p.tipo === "familia" ? "Familia " + p.familia : "Completo"}</b> · próximo el {fechaInv(p.fecha)}{p.repetir && p.repetir !== "no" ? " · se repite " + p.repetir : " · una vez"}
+                <button className="text-xs text-[#C64B3F] underline" onClick={async () => { if (confirm("¿Quitar esta programación?")) await borrarDoc(INV_PROG, p.id); }}>quitar</button></p>
+            ))}
+            {progs.length === 0 && <p className="text-xs">Sin inventarios por familia programados.</p>}
+          </div>
+        </Tarjeta>
+      )}
+
+      <div className="flex gap-2 mb-4">
+        {[["pendientes", "Pendientes"], ["cerrados", "Hechos"], ["todos", "Todos"]].map(([k, l]) => (
+          <button key={k} onClick={() => setFiltro(k)} className={cx("px-3 py-1.5 rounded-full text-sm", filtro === k ? "bg-[#2E6DA4] text-white" : "bg-[#EDF2F8] text-[#1C3550]")}>{l}</button>
+        ))}
+      </div>
+
+      <div className="space-y-3">
+        {visibles.length === 0 && <Tarjeta className="p-6 text-center text-sm text-[#8A98A8]">{filtro === "pendientes" ? "No hay recuentos pendientes. 👍" : "Todavía no hay recuentos."}</Tarjeta>}
+        {visibles.map((i) => { const r = resumen(i); return (
+          <Tarjeta key={i.id} className="p-4 cursor-pointer" onClick={() => setAbierto(i.id)}>
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div>
+                <p className="font-semibold text-[#1C3550]">{i.tipo === "aleatorio" ? "🔀 " : "📦 "}{i.titulo}</p>
+                <p className="text-xs text-[#5C6C80]">{fechaInv(i.fecha)} · {r.total} productos · {r.contados} contados{i.contadoPor ? " · por " + i.contadoPor : ""}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                {i.estado !== "pendiente" && <span className={cx("text-sm font-semibold", r.dif ? "text-[#C64B3F]" : "text-[#2E7D4F]")}>{r.dif ? `${r.dif} con diferencia (${r.uds > 0 ? "+" : ""}${r.uds} uds · ${eurInv(r.valor)})` : "Todo cuadra"}</span>}
+                <Badge tone={i.estado === "pendiente" ? "ambar" : i.estado === "ajustado" ? "verde" : "dorado"}>{i.estado === "pendiente" ? "Pendiente" : i.estado === "ajustado" ? "Stock ajustado" : "Contado"}</Badge>
+              </div>
+            </div>
+          </Tarjeta>
+        ); })}
+      </div>
+
+      <ModalNuevoRecuento open={modalNuevo} onClose={() => setModalNuevo(false)} productos={productos} familias={familias} />
+      <ModalProgramarInventario open={modalProg} onClose={() => setModalProg(false)} familias={familias} semanal={semanal} />
+    </div>
+  );
+}
+
+function eurInv(v) { return (Number(v) || 0).toLocaleString("es-ES", { style: "currency", currency: "EUR" }); }
+
+function ModalNuevoRecuento({ open, onClose, productos, familias }) {
+  const [tipo, setTipo] = useState("familia");
+  const [familia, setFamilia] = useState("");
+  const [cantidad, setCantidad] = useState(20);
+  if (!open) return null;
+  async function crear() {
+    const activos = productos.datos.filter((p) => p.activo !== false);
+    let lista = activos, titulo = "Inventario completo";
+    if (tipo === "familia") { if (!familia) { alert("Elige la familia."); return; } lista = activos.filter((p) => (p.categoria || "") === familia); titulo = "Inventario de " + familia; }
+    if (tipo === "aleatorio") { lista = barajar(activos).slice(0, Math.max(1, Number(cantidad) || 20)); titulo = "Recuento aleatorio"; }
+    if (!lista.length) { alert("No hay productos en esa selección."); return; }
+    await crearDoc(INV_COL, { tipo, familia: tipo === "familia" ? familia : "", titulo, fecha: fechaId(), estado: "pendiente", items: itemsDe(lista) });
+    onClose();
+  }
+  return (
+    <Modal open={open} onClose={onClose} title="Nuevo recuento ahora">
+      <Field label="Tipo">
+        <select className={inputCls} value={tipo} onChange={(e) => setTipo(e.target.value)}>
+          <option value="familia">Por familia</option>
+          <option value="completo">Completo (todos los productos)</option>
+          <option value="aleatorio">Aleatorio</option>
+        </select>
+      </Field>
+      {tipo === "familia" && <Field label="Familia"><select className={inputCls} value={familia} onChange={(e) => setFamilia(e.target.value)}><option value="">Elige…</option>{familias.map((f) => <option key={f}>{f}</option>)}</select></Field>}
+      {tipo === "aleatorio" && <Field label="Nº de productos"><input type="number" min="1" className={inputCls} value={cantidad} onChange={(e) => setCantidad(e.target.value)} /></Field>}
+      <BotonPrimario onClick={crear}>Crear recuento</BotonPrimario>
+    </Modal>
+  );
+}
+
+function ModalProgramarInventario({ open, onClose, familias, semanal }) {
+  const [semAct, setSemAct] = useState(true);
+  const [semN, setSemN] = useState(20);
+  const [tipo, setTipo] = useState("familia");
+  const [familia, setFamilia] = useState("");
+  const [fecha, setFecha] = useState(fechaId());
+  const [repetir, setRepetir] = useState("no");
+  useEffect(() => { if (open) { setSemAct(semanal.activo !== false); setSemN(semanal.cantidad || 20); } }, [open]);
+  if (!open) return null;
+  async function guardarSemanal() { await guardarDocId(INV_PROG, "semanal", { activo: semAct, cantidad: Math.max(1, Number(semN) || 20), fecha: "0000-00-00" }); alert("Guardado."); }
+  async function programar() {
+    if (tipo === "familia" && !familia) { alert("Elige la familia."); return; }
+    if (!fecha) { alert("Elige la fecha."); return; }
+    await crearDoc(INV_PROG, { tipo, familia: tipo === "familia" ? familia : "", fecha, repetir, activo: true });
+    onClose();
+  }
+  return (
+    <Modal open={open} onClose={onClose} title="Programar inventarios">
+      <p className="text-sm font-semibold text-[#1C3550] mb-2">🔀 Recuento semanal aleatorio (cada lunes)</p>
+      <label className="flex items-center gap-2 text-sm mb-2"><input type="checkbox" checked={semAct} onChange={(e) => setSemAct(e.target.checked)} /> Activado</label>
+      <Field label="Productos al azar cada lunes"><input type="number" min="1" className={inputCls} value={semN} onChange={(e) => setSemN(e.target.value)} /></Field>
+      <BotonSecundario onClick={guardarSemanal}>Guardar semanal</BotonSecundario>
+      <hr className="my-5 border-[#E1E8F0]" />
+      <p className="text-sm font-semibold text-[#1C3550] mb-2">📦 Programar por familia o completo</p>
+      <Field label="Tipo"><select className={inputCls} value={tipo} onChange={(e) => setTipo(e.target.value)}><option value="familia">Por familia</option><option value="completo">Completo</option></select></Field>
+      {tipo === "familia" && <Field label="Familia"><select className={inputCls} value={familia} onChange={(e) => setFamilia(e.target.value)}><option value="">Elige…</option>{familias.map((f) => <option key={f}>{f}</option>)}</select></Field>}
+      <Field label="Fecha"><input type="date" className={inputCls} value={fecha} onChange={(e) => setFecha(e.target.value)} /></Field>
+      <Field label="Repetir"><select className={inputCls} value={repetir} onChange={(e) => setRepetir(e.target.value)}><option value="no">Una sola vez</option><option value="semanal">Cada semana</option><option value="mensual">Cada mes</option><option value="trimestral">Cada trimestre</option><option value="anual">Cada año</option></select></Field>
+      <BotonPrimario onClick={programar}>Programar</BotonPrimario>
+    </Modal>
+  );
+}
+
+function RecuentoInventario({ inv, productos, esSuper, currentUser, onVolver }) {
+  const [buscar, setBuscar] = useState("");
+  const [items, setItems] = useState(inv.items || []);
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => { setItems(inv.items || []); }, [inv.id, inv.estado]);
+  const editable = inv.estado === "pendiente";
+  const filtrados = items.filter((x) => !buscar || (x.nombre + " " + x.codigo + " " + x.categoria).toLowerCase().includes(buscar.toLowerCase()));
+  const porFam = {}; filtrados.forEach((x) => { (porFam[x.categoria || "Sin familia"] = porFam[x.categoria || "Sin familia"] || []).push(x); });
+  const contados = items.filter((x) => x.contado != null).length;
+  const dif = items.filter((x) => x.contado != null && x.contado !== x.stockSistema);
+
+  function poner(id, v) { setItems((l) => l.map((x) => x.id === id ? { ...x, contado: v === "" || v == null ? null : Math.max(0, Number(v)) } : x)); }
+  async function guardar(extra = {}) { setGuardando(true); try { await actualizarDoc(INV_COL, inv.id, { items, ...extra }); } finally { setGuardando(false); } }
+  async function finalizar() {
+    const faltan = items.length - contados;
+    if (faltan && !confirm(`Faltan ${faltan} productos por contar. ¿Finalizar igualmente? (los no contados no se ajustan)`)) return;
+    await guardar({ estado: "cerrado", contadoPor: currentUser?.email || "", cerradoEn: serverTimestamp() });
+    onVolver();
+  }
+  async function ajustar() {
+    if (!dif.length) { await actualizarDoc(INV_COL, inv.id, { estado: "ajustado", ajustadoEn: serverTimestamp() }); return; }
+    if (!confirm(`Se ajustará el stock de ${dif.length} productos según lo contado. ¿Continuar?`)) return;
+    for (const x of dif) {
+      if (productos.datos.some((p) => p.id === x.id)) await actualizarDoc("proshop_productos", x.id, { stockActual: increment(x.contado - x.stockSistema) });
+    }
+    await actualizarDoc(INV_COL, inv.id, { estado: "ajustado", ajustadoEn: serverTimestamp() });
+  }
+  function hoja() {
+    const esc = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const filas = Object.entries(porFam).sort().map(([f, l]) => `<tr class="fam"><td colspan="4">${esc(f)}</td></tr>` + l.map((x) => `<tr><td>${esc(x.nombre)}</td><td>${esc(x.codigo)}</td><td class="n">${x.stockSistema}</td><td class="c">${x.contado ?? ""}</td></tr>`).join("")).join("");
+    const w = window.open("", "_blank"); if (!w) { alert("Permite las ventanas emergentes para imprimir."); return; }
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(inv.titulo)}</title><style>body{font-family:Arial,sans-serif;font-size:12px;padding:20px;color:#1C3550}h1{font-size:18px;margin:0 0 4px}p{margin:0 0 12px;color:#5C6C80}table{width:100%;border-collapse:collapse}th{background:#1C3550;color:#fff;text-align:left;padding:6px}td{padding:6px;border-bottom:1px solid #ddd}.n{text-align:right}.c{width:80px;border:1px solid #999}.fam td{background:#EDF2F8;font-weight:bold}button{position:fixed;top:10px;right:10px}@media print{button{display:none}}</style></head><body><button onclick="print()">Imprimir</button><h1>${esc(inv.titulo)}</h1><p>Golf Ciudad Real · Proshop · ${fechaInv(inv.fecha)} · ${items.length} productos</p><table><thead><tr><th>Producto</th><th>Código</th><th class="n">Sistema</th><th>Contado</th></tr></thead><tbody>${filas}</tbody></table></body></html>`);
+    w.document.close();
+  }
+
+  return (
+    <div>
+      <button onClick={onVolver} className="text-sm text-[#2E6DA4] mb-3">← Volver a inventarios</button>
+      <Cabecera titulo={inv.titulo} subtitulo={`${fechaInv(inv.fecha)} · ${items.length} productos · ${contados} contados${inv.contadoPor ? " · contado por " + inv.contadoPor : ""}`}>
+        <div className="flex gap-2 flex-wrap">
+          <BotonSecundario onClick={hoja}>🖨 Hoja de recuento</BotonSecundario>
+          {editable && <BotonSecundario onClick={() => guardar()}>{guardando ? "Guardando…" : "Guardar avance"}</BotonSecundario>}
+          {editable && <BotonPrimario onClick={finalizar} icon={null}>Finalizar recuento</BotonPrimario>}
+          {esSuper && inv.estado === "cerrado" && <BotonPrimario onClick={ajustar} icon={null}>Aplicar ajustes de stock</BotonPrimario>}
+          {esSuper && inv.estado === "cerrado" && <BotonSecundario onClick={() => actualizarDoc(INV_COL, inv.id, { estado: "pendiente" })}>Reabrir</BotonSecundario>}
+          {esSuper && <BotonSecundario onClick={async () => { if (confirm("¿Borrar este recuento?")) { await borrarDoc(INV_COL, inv.id); onVolver(); } }}>Borrar</BotonSecundario>}
+        </div>
+      </Cabecera>
+      {inv.estado !== "pendiente" && (
+        <Tarjeta className="p-4 mb-4">
+          <p className="text-sm text-[#1C3550]">{dif.length ? <>⚠️ <b>{dif.length}</b> productos con diferencia · {dif.reduce((s, x) => s + x.contado - x.stockSistema, 0)} uds · {eurInv(dif.reduce((s, x) => s + (x.contado - x.stockSistema) * x.precio, 0))} (precio venta sin IVA)</> : "✅ Todo cuadra con el sistema."}</p>
+          {inv.estado === "ajustado" && <p className="text-xs text-[#2E7D4F] mt-1">Stock ya ajustado.</p>}
+          {inv.estado === "cerrado" && !esSuper && <p className="text-xs text-[#5C6C80] mt-1">Pendiente de que José revise y ajuste el stock.</p>}
+        </Tarjeta>
+      )}
+      {editable && <input className={inputCls + " mb-4"} placeholder="Buscar por nombre o escanear código de barras…" value={buscar} onChange={(e) => setBuscar(e.target.value)} autoFocus />}
+      {Object.entries(porFam).sort().map(([f, l]) => (
+        <div key={f} className="mb-5">
+          <p className="text-xs uppercase tracking-wide text-[#5C6C80] mb-2">{f} · {l.length}</p>
+          <div className="space-y-2">
+            {l.map((x) => { const d = x.contado != null ? x.contado - x.stockSistema : null; return (
+              <Tarjeta key={x.id} className="p-3">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[#1C3550] truncate">{x.nombre}</p>
+                    <p className="text-xs text-[#8A98A8]">{x.codigo || "sin código"}{(esSuper || !editable) ? ` · sistema: ${x.stockSistema}` : ""}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {d != null && !editable && <span className={cx("text-sm font-semibold", d === 0 ? "text-[#2E7D4F]" : "text-[#C64B3F]")}>{d === 0 ? "✓" : (d > 0 ? "+" : "") + d}</span>}
+                    {editable ? (<>
+                      <button className="w-9 h-9 rounded-lg bg-[#EDF2F8]" onClick={() => poner(x.id, Math.max(0, (x.contado ?? 0) - 1))}>−</button>
+                      <input type="number" min="0" inputMode="numeric" className="w-20 text-center border border-[#E1E8F0] rounded-lg py-2" value={x.contado ?? ""} placeholder="—" onChange={(e) => poner(x.id, e.target.value)} />
+                      <button className="w-9 h-9 rounded-lg bg-[#EDF2F8]" onClick={() => poner(x.id, (x.contado ?? 0) + 1)}>+</button>
+                    </>) : <span className="text-sm text-[#1C3550]">contado: <b>{x.contado ?? "—"}</b></span>}
+                  </div>
+                </div>
+              </Tarjeta>
+            ); })}
+          </div>
+        </div>
+      ))}
+      {editable && <div className="flex gap-2 mt-4"><BotonSecundario onClick={() => guardar()}>{guardando ? "Guardando…" : "Guardar avance"}</BotonSecundario><BotonPrimario onClick={finalizar} icon={null}>Finalizar recuento</BotonPrimario></div>}
+    </div>
+  );
+}
+
 export default function App() {
   const { currentUser, userRole, modulosActivos, cargandoAuth } = useAuthProshop();
   const [vista, setVista] = useState("panel");
@@ -2636,6 +2935,9 @@ export default function App() {
   const fichajes = useColeccion("proshop_fichajes", "entrada", "desc");
   const ofertas = useColeccion("proshop_ofertas", "creadoEn", "desc");
   const caja = useColeccion("proshop_caja", "fecha", "desc");
+  const inventarios = useColeccion("proshop_inventarios", "fecha", "desc");
+  const programasInv = useColeccion("proshop_inventario_prog", "fecha", "asc");
+  useInventariosAuto(productos, inventarios, programasInv);
 
   useSemillas(empleados, categorias);
 
@@ -2647,7 +2949,7 @@ export default function App() {
   const titulos = {
     panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas",
     fichajes: "Fichajes", productos: "Productos", ofertas: "Ofertas", equipo: "Equipo",
-    ajustes: "Ajustes", pedidos_web: "Pedidos web", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
+    ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
   };
 
   if (cargandoAuth) return <CargandoAuth />;
@@ -2686,6 +2988,7 @@ export default function App() {
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
           {vista === "productos" && <Productos productos={productos} categorias={categorias} />}
           {vista === "ofertas" && <Ofertas ofertas={ofertas} productos={productos} />}
+          {vista === "inventario" && <Inventarios productos={productos} categorias={categorias} inventarios={inventarios} programas={programasInv} userRole={userRole} currentUser={currentUser} />}
           {vista === "equipo" && <Equipo empleados={empleados} />}
           {vista === "ajustes" && <AjustesProshopView ventas={ventas} caja={caja} />}
         </main>
