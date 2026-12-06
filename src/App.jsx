@@ -119,8 +119,18 @@ function cx(...args) { return args.filter(Boolean).join(" "); }
 function EstiloGlobalAzulGris() {
   return (
     <style>{`
-      body { background: #EFF4F9; }
+      body { background: #EFF4F9; line-height: 1.55; }
       * { -webkit-font-smoothing: antialiased; }
+
+      /* ── Tamaño general más grande y aireado ── */
+      html { font-size: 17px; }
+      @media (min-width: 1280px) { html { font-size: 18px; } }
+      .text-\\[10px\\], .text-\\[10\\.5px\\] { font-size: 12px !important; }
+      .text-\\[11px\\], .text-\\[11\\.5px\\] { font-size: 12.5px !important; }
+      .text-\\[12px\\] { font-size: 13.5px !important; }
+      .text-\\[13px\\] { font-size: 14.5px !important; }
+      table td, table th { padding-top: 0.85rem; padding-bottom: 0.85rem; }
+      main > * + * { margin-top: 0.5rem; }
 
       input, select, textarea {
         background-color: #FFFFFF;
@@ -3154,7 +3164,7 @@ export default function App() {
       <Sidebar vista={vista} setVista={setVista} abierto={sidebarAbierto} setAbierto={setSidebarAbierto} currentUser={currentUser} userRole={userRole} />
       <div className="flex-1 min-w-0">
         <TopBar setAbierto={setSidebarAbierto} titulo={titulos[vista]} />
-        <main className="p-4 md:p-10 max-w-6xl mx-auto">
+        <main className="p-5 md:p-12 max-w-7xl mx-auto">
           {userRole === "superadmin" && <AvisoTareas db={db} F={MI_AGENDA_F} onIr={() => setVista("mi_tareas")} />}
           {vista === "panel" && (
             <Panel
