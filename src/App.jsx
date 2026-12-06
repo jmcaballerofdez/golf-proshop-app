@@ -105,7 +105,7 @@ const EMPLEADOS_INICIALES = [
 const CATEGORIAS_INICIALES = ["Palos", "Bolas", "Guantes", "Ropa", "Calzado", "Accesorios"];
 
 const IVA_DEFECTO = 21;
-const METODOS_PAGO = ["Efectivo", "Tarjeta", "Bono/Socio"];
+const METODOS_PAGO = ["Efectivo", "Tarjeta", "Bizum", "Transferencia", "Bono/Socio"];
 
 // ─── Utilidades ─────────────────────────────────────────────────────
 function cx(...args) { return args.filter(Boolean).join(" "); }
@@ -787,7 +787,7 @@ function UltimasVentas({ ventas }) {
               {String(i + 1).padStart(2, "0")}
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-[#1C3550] truncate">Ticket #{v.numeroTicket}</p>
+              <p className="text-sm font-medium text-[#1C3550] truncate">Ticket {String(v.numeroTicket).startsWith("T") ? "" : "#"}{v.numeroTicket}</p>
               <p className="text-[11.5px] text-[#5B6B7E] truncate">{v.empleadoNombre} · {horaCorta(v.creadoEn)}</p>
             </div>
             <span className="text-sm font-semibold flex-shrink-0" style={{ color: FAIRWAY_DEEP }}>{euros(v.total)}</span>
@@ -1414,7 +1414,176 @@ function Productos({ productos, categorias }) {
 // ════════════════════════════════════════════════════════════════════
 // VENTAS (TPV)
 // ════════════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════
+// TICKETS (FACTURA SIMPLIFICADA) Y FACTURAS — numeración correlativa
+//  · Cada venta recibe un nº de factura simplificada T{año}-000001,
+//    correlativo y sin huecos (contador en Firestore con transacción).
+//  · Si el cliente la pide, el ticket se convierte en FACTURA completa
+//    F{año}-0001 con sus datos, que sustituye a la simplificada.
+//  · Los datos fiscales del emisor se configuran una vez (solo superadmin).
+// ═══════════════════════════════════════════════════════════════════
+async function siguienteNumeroDoc(serie) {
+  const anio = new Date().getFullYear();
+  const ref = docClub("proshop_config", `contador-${serie}-${anio}`);
+  const n = await runTransaction(db, async (tx) => {
+    const s = await tx.get(ref);
+    const sig = (s.exists() ? Number(s.data().ultimo) || 0 : 0) + 1;
+    tx.set(ref, { ultimo: sig, serie, anio, actualizadoEn: serverTimestamp() }, { merge: true });
+    return sig;
+  });
+  return `${serie}${anio}-${String(n).padStart(serie === "T" ? 6 : 4, "0")}`;
+}
+const FISCAL_VACIO = { nombreComercial: "Caballero Golf Business", titular: "José Manuel Caballero Fernández", nif: "", direccion: "", cp: "", ciudad: "Ciudad Real", telefono: "692 18 17 48", email: "", web: "shopgolf.eu", pie: "Gracias por su compra. Cambios y devoluciones en 15 días con el ticket." };
+function useDatosFiscales() {
+  const [fiscal, setFiscal] = useState(FISCAL_VACIO);
+  useEffect(() => onSnapshot(docClub("proshop_config", "fiscal"), (s) => { if (s.exists()) setFiscal({ ...FISCAL_VACIO, ...s.data() }); }, () => {}), []);
+  return fiscal;
+}
+const escH = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const eurH = (n) => (Number(n) || 0).toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+function fechaVenta(v) { const d = v.creadoEn?.toDate ? v.creadoEn.toDate() : (v.creadoEn ? new Date(v.creadoEn) : new Date()); return d; }
+function desgloseIVA(v) {
+  const m = {}; (v.items || []).forEach((it) => { const k = Number(it.porcentajeIVA) || 0; (m[k] = m[k] || { base: 0, cuota: 0 }); m[k].base += Number(it.baseImponible) || 0; m[k].cuota += Number(it.cuotaIVA) || 0; });
+  return Object.entries(m).sort((a, b) => b[0] - a[0]);
+}
+function abrirDocumento(html) {
+  const w = window.open("", "_blank");
+  if (!w) { alert("El navegador ha bloqueado la ventana. Permite las ventanas emergentes para proshop.golfb.es."); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+}
+function emisorHTML(f) {
+  return `<b>${escH(f.titular)}</b><br>NIF ${escH(f.nif || "—")}<br>${escH(f.direccion)}${f.direccion ? "<br>" : ""}${escH([f.cp, f.ciudad].filter(Boolean).join(" "))}${f.telefono ? "<br>Tel. " + escH(f.telefono) : ""}`;
+}
+function htmlTicket(v, f) {
+  const d = fechaVenta(v);
+  const lineas = (v.items || []).map((it) => `<tr><td>${it.cantidad}</td><td>${escH(it.nombre)}</td><td class="n">${eurH(it.subtotal)}</td></tr>`).join("");
+  const iva = desgloseIVA(v).map(([t, x]) => `<tr><td>IVA ${t}%</td><td class="n">${eurH(x.base)}</td><td class="n">${eurH(x.cuota)}</td></tr>`).join("");
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ticket ${escH(v.numeroTicket)}</title><style>
+  @page{size:80mm auto;margin:3mm}body{font-family:"Courier New",monospace;font-size:12px;color:#111;width:74mm;margin:0 auto;padding:6px}
+  .c{text-align:center}.n{text-align:right;white-space:nowrap}h1{font-family:Arial,sans-serif;font-size:16px;margin:4px 0 2px;letter-spacing:1px}
+  .sub{font-size:10px;letter-spacing:2px;text-transform:uppercase}hr{border:0;border-top:1px dashed #333;margin:8px 0}table{width:100%;border-collapse:collapse}td{padding:2px 0;vertical-align:top}
+  .tot{font-size:16px;font-weight:bold}.btn{position:fixed;top:8px;right:8px;font-family:Arial;padding:8px 12px;background:#2E6DA4;color:#fff;border:0;border-radius:6px}@media print{.btn{display:none}}</style></head><body>
+  <button class="btn" onclick="print()">Imprimir / PDF</button>
+  <div class="c"><h1>${escH(f.nombreComercial)}</h1><div class="sub">Proshop · Golf Ciudad Real</div><div style="margin-top:6px;font-size:11px">${emisorHTML(f)}</div></div><hr>
+  <div class="c"><b>FACTURA SIMPLIFICADA</b><br>Nº ${escH(v.numeroTicket)}<br>${d.toLocaleDateString("es-ES")} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</div><hr>
+  <table><tr><td><b>Ud</b></td><td><b>Artículo</b></td><td class="n"><b>Importe</b></td></tr>${lineas}</table><hr>
+  <table><tr class="tot"><td>TOTAL</td><td class="n">${eurH(v.total)}</td></tr></table><div style="font-size:10px">IVA incluido</div><hr>
+  <table><tr><td><b>Tipo</b></td><td class="n"><b>Base</b></td><td class="n"><b>Cuota</b></td></tr>${iva}</table><hr>
+  <div>Forma de pago: ${escH(v.metodoPago)}</div><div>Le atendió: ${escH(v.empleadoNombre || "—")}</div>
+  ${v.factura ? `<hr><div class="c"><b>Sustituida por la factura ${escH(v.factura.numero)}</b></div>` : ""}
+  <hr><div class="c" style="font-size:11px">${escH(f.pie)}${f.web ? "<br>" + escH(f.web) : ""}</div></body></html>`;
+}
+function htmlFactura(v, f) {
+  const fa = v.factura, c = fa.cliente || {}, d = fechaVenta(v);
+  const lineas = (v.items || []).map((it) => `<tr><td>${escH(it.nombre)}</td><td class="n">${it.cantidad}</td><td class="n">${eurH(it.precioUnitarioSinIVA)}</td><td class="n">${eurH(it.baseImponible)}</td><td class="n">${Number(it.porcentajeIVA) || 0}%</td><td class="n">${eurH(it.cuotaIVA)}</td><td class="n"><b>${eurH(it.subtotal)}</b></td></tr>`).join("");
+  const iva = desgloseIVA(v).map(([t, x]) => `<tr><td>${t}%</td><td class="n">${eurH(x.base)}</td><td class="n">${eurH(x.cuota)}</td></tr>`).join("");
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Factura ${escH(fa.numero)}</title><style>
+  @page{size:A4;margin:16mm}body{font-family:"Helvetica Neue",Arial,sans-serif;color:#1C3550;font-size:12px;margin:0;padding:28px}
+  .top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #2E6DA4;padding-bottom:14px}
+  .marca{font-size:24px;font-weight:800;letter-spacing:.5px}.marca small{display:block;font-size:10px;letter-spacing:3px;color:#6B7C90;font-weight:600;text-transform:uppercase;margin-top:2px}
+  .doc{text-align:right}.doc h1{margin:0;font-size:26px;letter-spacing:4px;color:#2E6DA4}.doc p{margin:3px 0;color:#5B6B7E}
+  .partes{display:flex;gap:20px;margin:22px 0}.caja{flex:1;border:1px solid #DCE4EE;border-radius:10px;padding:12px 14px;line-height:1.5}.caja h3{margin:0 0 6px;font-size:10px;letter-spacing:2px;color:#6B7C90;text-transform:uppercase}
+  table{width:100%;border-collapse:collapse}th{background:#1C3550;color:#fff;font-size:10.5px;text-align:left;padding:8px;font-weight:600}td{padding:8px;border-bottom:1px solid #E6ECF3}.n{text-align:right;white-space:nowrap}
+  .res{display:flex;justify-content:flex-end;margin-top:16px;gap:20px}.res table{width:auto;min-width:260px}.total td{font-size:16px;font-weight:800;color:#2E6DA4;border-top:2px solid #1C3550}
+  .nota{margin-top:22px;font-size:11px;color:#5B6B7E;border-left:3px solid #2E6DA4;padding-left:10px}.pie{margin-top:30px;font-size:10px;color:#8A98A8;text-align:center}
+  .btn{position:fixed;top:12px;right:12px;padding:8px 14px;background:#2E6DA4;color:#fff;border:0;border-radius:6px}@media print{.btn{display:none}body{padding:0}}</style></head><body>
+  <button class="btn" onclick="print()">Imprimir / Guardar PDF</button>
+  <div class="top"><div class="marca">${escH(f.nombreComercial)}<small>Proshop · Golf Ciudad Real</small></div>
+  <div class="doc"><h1>FACTURA</h1><p>Nº <b>${escH(fa.numero)}</b></p><p>Fecha de expedición: ${new Date(fa.fecha + "T12:00:00").toLocaleDateString("es-ES")}</p><p>Fecha de la operación: ${d.toLocaleDateString("es-ES")}</p></div></div>
+  <div class="partes"><div class="caja"><h3>Emisor</h3>${emisorHTML(f)}${f.email ? "<br>" + escH(f.email) : ""}</div>
+  <div class="caja"><h3>Cliente</h3><b>${escH(c.nombre)}</b><br>NIF/CIF ${escH(c.nif)}<br>${escH(c.direccion)}<br>${escH([c.cp, c.ciudad].filter(Boolean).join(" "))}${c.email ? "<br>" + escH(c.email) : ""}</div></div>
+  <table><thead><tr><th>Concepto</th><th class="n">Cant.</th><th class="n">Precio s/IVA</th><th class="n">Base</th><th class="n">IVA</th><th class="n">Cuota</th><th class="n">Total</th></tr></thead><tbody>${lineas}</tbody></table>
+  <div class="res"><table><tr><th>Tipo IVA</th><th class="n">Base imponible</th><th class="n">Cuota</th></tr>${iva}
+  <tr><td>Total base</td><td class="n" colspan="2">${eurH(v.baseImponibleTotal)}</td></tr><tr><td>Total IVA</td><td class="n" colspan="2">${eurH(v.cuotaIVATotal)}</td></tr>
+  <tr class="total"><td>TOTAL FACTURA</td><td class="n" colspan="2">${eurH(v.total)}</td></tr></table></div>
+  <div class="nota">Forma de pago: ${escH(v.metodoPago)}.<br>Esta factura sustituye a la factura simplificada nº ${escH(v.numeroTicket)} de fecha ${d.toLocaleDateString("es-ES")}.</div>
+  <div class="pie">${escH(f.nombreComercial)} · ${escH(f.titular)} · NIF ${escH(f.nif)}${f.web ? " · " + escH(f.web) : ""}</div></body></html>`;
+}
+function textoTicket(v, f) {
+  const d = fechaVenta(v);
+  return `${f.nombreComercial} · Factura simplificada ${v.numeroTicket}\n${d.toLocaleString("es-ES")}\n\n` +
+    (v.items || []).map((it) => `${it.cantidad} x ${it.nombre}  ${eurH(it.subtotal)}`).join("\n") +
+    `\n\nTOTAL: ${eurH(v.total)} (IVA incluido)\nPago: ${v.metodoPago}\n\n${f.pie}`;
+}
+
+// Botonera de documentos de una venta (ticket, enviar, convertir a factura)
+function AccionesDocumento({ venta, fiscal }) {
+  const [modalFac, setModalFac] = useState(false);
+  if (!venta) return null;
+  const enviar = async () => {
+    const txt = textoTicket(venta, fiscal);
+    if (navigator.share) { try { await navigator.share({ title: "Ticket " + venta.numeroTicket, text: txt }); return; } catch { /* cancelado */ } }
+    window.location.href = "mailto:?subject=" + encodeURIComponent("Ticket " + venta.numeroTicket + " · " + fiscal.nombreComercial) + "&body=" + encodeURIComponent(txt);
+  };
+  return (
+    <div className="flex flex-wrap gap-2 mt-4">
+      <BotonSecundario onClick={() => abrirDocumento(htmlTicket(venta, fiscal))} icon={Receipt}>Ticket</BotonSecundario>
+      <BotonSecundario onClick={enviar} icon={Mail}>Enviar</BotonSecundario>
+      {venta.factura
+        ? <BotonPrimario onClick={() => abrirDocumento(htmlFactura(venta, fiscal))} icon={Receipt}>Factura {venta.factura.numero}</BotonPrimario>
+        : <BotonPrimario onClick={() => setModalFac(true)} icon={Receipt}>Convertir en factura</BotonPrimario>}
+      <ModalConvertirFactura open={modalFac} onClose={() => setModalFac(false)} venta={venta} fiscal={fiscal} />
+    </div>
+  );
+}
+
+function ModalConvertirFactura({ open, onClose, venta, fiscal }) {
+  const vacio = { nombre: "", nif: "", direccion: "", cp: "", ciudad: "", email: "" };
+  const [c, setC] = useState(vacio);
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => { if (open) setC(vacio); }, [open]);
+  if (!open) return null;
+  async function emitir() {
+    if (!c.nombre.trim() || !c.nif.trim() || !c.direccion.trim()) { alert("Nombre, NIF y dirección del cliente son obligatorios en una factura."); return; }
+    if (!venta.id) { alert("No se encuentra la venta."); return; }
+    setGuardando(true);
+    try {
+      const numero = await siguienteNumeroDoc("F");
+      const factura = { numero, fecha: fechaId(), cliente: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, String(v).trim()])) };
+      await actualizarDoc("proshop_ventas", venta.id, { factura });
+      abrirDocumento(htmlFactura({ ...venta, factura }, fiscal));
+      onClose();
+    } catch (e) { alert("No se pudo emitir la factura: " + (e?.message || e)); }
+    setGuardando(false);
+  }
+  const campo = (k, l, ph) => <Field label={l}><input className={inputCls} value={c[k]} placeholder={ph} onChange={(e) => setC({ ...c, [k]: e.target.value })} /></Field>;
+  return (
+    <Modal open={open} onClose={onClose} title={`Factura del ticket ${venta.numeroTicket}`}>
+      <p className="text-xs text-[#5B6B7E] mb-3">Se emitirá una factura con número correlativo que sustituye a esta factura simplificada.</p>
+      {campo("nombre", "Nombre o razón social *")}
+      {campo("nif", "NIF / CIF *")}
+      {campo("direccion", "Dirección *")}
+      <div className="grid grid-cols-2 gap-3">{campo("cp", "Código postal")}{campo("ciudad", "Ciudad")}</div>
+      {campo("email", "Email (opcional)")}
+      {!fiscal.nif && <p className="text-xs text-[#C64B3F] mb-3">⚠️ Faltan tus datos fiscales (NIF). Rellénalos en Historial de ventas → Datos fiscales.</p>}
+      <BotonPrimario onClick={emitir} icon={Receipt} disabled={guardando}>{guardando ? "Emitiendo…" : "Emitir factura"}</BotonPrimario>
+    </Modal>
+  );
+}
+
+function ModalDatosFiscales({ open, onClose, fiscal }) {
+  const [f, setF] = useState(fiscal);
+  useEffect(() => { if (open) setF(fiscal); }, [open]);
+  if (!open) return null;
+  const campo = (k, l) => <Field label={l}><input className={inputCls} value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>;
+  return (
+    <Modal open={open} onClose={onClose} title="Datos fiscales del ticket y la factura">
+      {campo("nombreComercial", "Nombre comercial")}
+      {campo("titular", "Titular")}
+      {campo("nif", "NIF")}
+      {campo("direccion", "Dirección")}
+      <div className="grid grid-cols-2 gap-3">{campo("cp", "Código postal")}{campo("ciudad", "Ciudad")}</div>
+      <div className="grid grid-cols-2 gap-3">{campo("telefono", "Teléfono")}{campo("email", "Email")}</div>
+      {campo("web", "Web")}
+      {campo("pie", "Texto al pie del ticket")}
+      <BotonPrimario onClick={async () => { await guardarDocId("proshop_config", "fiscal", f); onClose(); }}>Guardar</BotonPrimario>
+    </Modal>
+  );
+}
+
 function TPV({ productos, empleados, siguienteTicket }) {
+  const fiscal = useDatosFiscales();
+  const [ultimaVenta, setUltimaVenta] = useState(null);
   const [carrito, setCarrito] = useState([]); // [{producto, cantidad}]
   const [empleadoId, setEmpleadoId] = useState(empleados.datos[0]?.id || "");
   const [metodoPago, setMetodoPago] = useState(METODOS_PAGO[0]);
@@ -1447,9 +1616,11 @@ function TPV({ productos, empleados, siguienteTicket }) {
     if (lineas.length === 0 || guardando) return;
     setGuardando(true);
     const empleado = empleados.datos.find((e) => e.id === empleadoId);
-    const numeroTicket = await siguienteTicket();
-    await crearDoc("proshop_ventas", {
-      numeroTicket,
+    let numeroTicket;
+    try { numeroTicket = await siguienteNumeroDoc("T"); }
+    catch (e) { alert("No se pudo obtener el número de ticket. Revisa la conexión y vuelve a cobrar."); setGuardando(false); return; }
+    const datosVenta = {
+      numeroTicket, tipoDoc: "factura_simplificada",
       empleadoId, empleadoNombre: empleado?.nombre || "—",
       metodoPago,
       baseImponibleTotal, cuotaIVATotal, total,
@@ -1458,7 +1629,9 @@ function TPV({ productos, empleados, siguienteTicket }) {
         precioUnitarioSinIVA: l.producto.precioVentaSinIVA, porcentajeIVA: l.producto.porcentajeIVA,
         baseImponible: l.baseImponible, cuotaIVA: l.cuotaIVA, subtotal: l.subtotal,
       })),
-    });
+    };
+    const refVenta = await crearDoc("proshop_ventas", datosVenta);
+    setUltimaVenta({ ...datosVenta, id: refVenta.id, creadoEn: new Date() });
     for (const l of lineas) {
       await actualizarDoc("proshop_productos", l.producto.id, { stockActual: increment(-l.cantidad) });
       await crearDoc("proshop_movimientosStock", { productoId: l.producto.id, tipo: "venta", cantidad: -l.cantidad, motivo: `Venta #${numeroTicket}`, empleadoId });
@@ -1470,6 +1643,12 @@ function TPV({ productos, empleados, siguienteTicket }) {
   return (
     <div>
       <Cabecera titulo="Ventas (TPV)" subtitulo="Registro rápido de ventas con IVA desglosado." />
+      <Modal open={!!ultimaVenta} onClose={() => setUltimaVenta(null)} title={ultimaVenta ? `✅ Venta cobrada · ${ultimaVenta.numeroTicket}` : ""}>
+        {ultimaVenta && <div className="text-sm">
+          <p className="text-[#5B6B7E]">Total <b className="text-[#1C3550]">{euros(ultimaVenta.total)}</b> · {ultimaVenta.metodoPago}</p>
+          <AccionesDocumento venta={ultimaVenta} fiscal={fiscal} />
+        </div>}
+      </Modal>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div className="lg:col-span-2">
           <input placeholder="Buscar producto…" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} className={cx(inputCls, "mb-4")} />
@@ -1543,11 +1722,18 @@ function TPV({ productos, empleados, siguienteTicket }) {
 // ════════════════════════════════════════════════════════════════════
 // HISTORIAL DE VENTAS
 // ════════════════════════════════════════════════════════════════════
-function HistorialVentas({ ventas }) {
-  const [abierta, setAbierta] = useState(null);
+function HistorialVentas({ ventas, userRole }) {
+  const [abiertaId, setAbiertaId] = useState(null);
+  const abierta = abiertaId && ventas.datos.find((v) => v.id === abiertaId);
+  const setAbierta = (v) => setAbiertaId(v ? v.id : null);
+  const fiscal = useDatosFiscales();
+  const [modalFiscal, setModalFiscal] = useState(false);
   return (
     <div>
-      <Cabecera titulo="Historial de ventas" subtitulo="Todos los tickets emitidos, con IVA desglosado." />
+      <Cabecera titulo="Historial de ventas" subtitulo="Todos los tickets (facturas simplificadas) y facturas emitidas, con IVA desglosado.">
+        {userRole === "superadmin" && <BotonSecundario onClick={() => setModalFiscal(true)} icon={Settings2}>Datos fiscales</BotonSecundario>}
+      </Cabecera>
+      <ModalDatosFiscales open={modalFiscal} onClose={() => setModalFiscal(false)} fiscal={fiscal} />
       <Tarjeta className="overflow-hidden">
         <table className="w-full text-sm">
           <thead className="text-left">
@@ -1567,7 +1753,8 @@ function HistorialVentas({ ventas }) {
                 <td className="px-5 py-3">
                   <div className="flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: `${GOLD}22`, color: "#8A6A2E" }}><Receipt size={14} /></div>
-                    <span className="text-[#1C3550] font-medium">#{v.numeroTicket}</span>
+                    <span className="text-[#1C3550] font-medium">{String(v.numeroTicket).startsWith("T") ? v.numeroTicket : "#" + v.numeroTicket}</span>
+                    {v.factura && <Badge tone="verde">{v.factura.numero}</Badge>}
                   </div>
                 </td>
                 <td className="px-5 py-3 text-[#5B6B7E]">{fechaCorta(v.creadoEn)} · {horaCorta(v.creadoEn)}</td>
@@ -1583,7 +1770,7 @@ function HistorialVentas({ ventas }) {
         </table>
       </Tarjeta>
 
-      <Modal open={!!abierta} onClose={() => setAbierta(null)} title={abierta ? `Ticket #${abierta.numeroTicket}` : ""}>
+      <Modal open={!!abierta} onClose={() => setAbierta(null)} title={abierta ? `Ticket ${abierta.numeroTicket}` : ""}>
         {abierta && (
           <div className="text-sm">
             <p className="text-[#5B6B7E] mb-3">{fechaCorta(abierta.creadoEn)} · {horaCorta(abierta.creadoEn)} · {abierta.empleadoNombre} · {abierta.metodoPago}</p>
@@ -1600,6 +1787,8 @@ function HistorialVentas({ ventas }) {
               <div className="flex justify-between text-[#5B6B7E]"><span>IVA</span><span>{euros(abierta.cuotaIVATotal)}</span></div>
               <div className="flex justify-between font-semibold" style={{ color: PRIMARY }}><span>Total</span><span>{euros(abierta.total)}</span></div>
             </div>
+            {abierta.factura && <p className="text-xs text-[#2E7D4F] mt-3">Facturado a {abierta.factura.cliente?.nombre} ({abierta.factura.cliente?.nif}) · factura {abierta.factura.numero}</p>}
+            <AccionesDocumento venta={abierta} fiscal={fiscal} />
           </div>
         )}
       </Modal>
@@ -2983,7 +3172,7 @@ export default function App() {
           {vista === "diario" && userRole === "superadmin" && <DiarioVista db={db} F={MI_AGENDA_F} area="Proshop" ink="#1f2a33" soft="#5C6C62" />}
           {vista === "ventas" && <TPV productos={productos} empleados={empleados} siguienteTicket={siguienteTicket} />}
           {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} />}
-          {vista === "historial" && <HistorialVentas ventas={ventas} />}
+          {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} />}
           {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb />}
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
           {vista === "productos" && <Productos productos={productos} categorias={categorias} />}
