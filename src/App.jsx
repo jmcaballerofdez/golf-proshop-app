@@ -79,19 +79,19 @@ const LOGO_GCR = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAAEsCAYAAACG
 // sidebar se mantiene azul-marino oscuro (como la cabecera verde de
 // Máster) para dar personalidad. Mismos nombres de constantes de
 // siempre para que el cambio se propague solo.
-const PRIMARY = "#2E6DA4";        // azul identidad — botones, activo, cifras
-const PRIMARY_DARK = "#245680";   // hover/active del primario
+const PRIMARY = "#2563EB";        // azul identidad — botones, activo, cifras
+const PRIMARY_DARK = "#1D4ED8";   // hover/active del primario
 const SIDEBAR_DARK = "#0A1826";   // azul-marino casi negro del sidebar (se queda)
-const GOLD = "#3E7CB8";           // azul medio — marcos, etiquetas, acentos
-const GOLD_SOFT = "rgba(62,124,184,0.30)";
+const GOLD = "#2563EB";           // azul medio — marcos, etiquetas, acentos
+const GOLD_SOFT = "#E5E7EB";
 const ACCENT_PROSHOP = "#8c1c1c"; // rojo distintivo de Proshop (mismo que en Master)
-const BACKGROUND = "linear-gradient(180deg, #F7FAFD 0%, #EFF4F9 100%)"; // fondo claro de página
-const CARD_BORDER = "#E1E8F0";   // borde sutil de tarjetas
-const BORDER = "#E1E8F0";        // borde general (inputs, separadores)
-const SECONDARY_BG = "#EDF2F8";  // fondo pill/secundario claro
-const ACCENT_BG = "#EDF2F8";     // superficie suave azulada sobre blanco
-const MUTED_TEXT = "#5B6B7E";    // texto secundario gris-azulado
-const FOREGROUND = "#1C3550";    // texto principal azul marino oscuro
+const BACKGROUND = "#F6F6F7"; // fondo claro de página
+const CARD_BORDER = "#E5E7EB";   // borde sutil de tarjetas
+const BORDER = "#E5E7EB";        // borde general (inputs, separadores)
+const SECONDARY_BG = "#F3F4F6";  // fondo pill/secundario claro
+const ACCENT_BG = "#F3F4F6";     // superficie suave azulada sobre blanco
+const MUTED_TEXT = "#4B5563";    // texto secundario gris-azulado
+const FOREGROUND = "#111827";    // texto principal azul marino oscuro
 const DESTRUCTIVE = "#C64B3F";   // rojo de aviso/borrar sobre fondo claro
 const FONT_SANS = "'Plus Jakarta Sans', system-ui, sans-serif";
 
@@ -112,14 +112,14 @@ function cx(...args) { return args.filter(Boolean).join(" "); }
 
 // ─── Hoja de estilos global "Azul & Gris" ─────────────────────────────
 // El archivo usa cientos de clases de Tailwind con colores "a medida"
-// escritos directamente (ej. text-[#1C3550], bg-[#EDF2F8]) en vez de
+// escritos directamente (ej. text-[#111827], bg-[#F3F4F6]) en vez de
 // nombres semánticos. En vez de reescribir cada una de esas clases una
 // por una en todas las pantallas, esta hoja de estilos las traduce
 // todas de golpe al nuevo azul/gris/blanco, de forma coherente y sin riesgo de dejar alguna pantalla a medias.
 function EstiloGlobalAzulGris() {
   return (
     <style>{`
-      body { background: #EFF4F9; line-height: 1.55; }
+      body { background: #F6F6F7; line-height: 1.55; }
       * { -webkit-font-smoothing: antialiased; }
 
       /* ── Tamaño general más grande y aireado ── */
@@ -134,7 +134,7 @@ function EstiloGlobalAzulGris() {
 
       input, select, textarea {
         background-color: #FFFFFF;
-        color: #1C3550;
+        color: #111827;
       }
       input::placeholder, textarea::placeholder { color: #9AA9BC; }
 
@@ -162,11 +162,11 @@ function euros(n) {
 // ─── Badge corporativo ───────────────────────────────────────────────
 function Badge({ children, tone = "neutral" }) {
   const tones = {
-    neutral: "bg-[#EDF2F8] text-[#1C3550]",
+    neutral: "bg-[#F3F4F6] text-[#111827]",
     verde: "bg-[#E5F4EA] text-[#2E7D4F]",
     ambar: "bg-[#FBF3E1] text-[#A97B24]",
     rojo: "bg-[#FBE9E7] text-[#C64B3F]",
-    dorado: "bg-[#E7F0F9] text-[#2E6DA4]",
+    dorado: "bg-[#E7F0F9] text-[#2563EB]",
   };
   return (
     <span className={cx("px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap", tones[tone] || tones.neutral)}>
@@ -178,13 +178,13 @@ function Badge({ children, tone = "neutral" }) {
 // ─── Cabecera de sección reutilizable ────────────────────────────────
 function Cabecera({ titulo, subtitulo, children }) {
   return (
-    <div className="flex items-start justify-between mb-8 pb-5 flex-wrap gap-3 border-b border-[#E1E8F0]">
+    <div className="flex items-start justify-between mb-8 pb-5 flex-wrap gap-3 border-b border-[#E5E7EB]">
       <div className="pl-4 border-l-2" style={{ borderColor: GOLD }}>
         <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] mb-1.5" style={{ color: GOLD }}>
           Proshop · Golf B
         </p>
-        <h1 className="text-3xl font-semibold tracking-tight text-[#1C3550]">{titulo}</h1>
-        {subtitulo && <p className="text-[#5B6B7E] mt-2 font-medium">{subtitulo}</p>}
+        <h1 className="text-3xl font-semibold tracking-tight text-[#111827]">{titulo}</h1>
+        {subtitulo && <p className="text-[#4B5563] mt-2 font-medium">{subtitulo}</p>}
       </div>
       {children && <div className="flex items-center gap-2">{children}</div>}
     </div>
@@ -198,7 +198,7 @@ function BotonPrimario({ children, onClick, icon: Icon = Plus, type = "button", 
       type={type}
       onClick={onClick}
       disabled={disabled}
-      className="inline-flex items-center gap-2 px-4.5 py-2.5 rounded-xl text-white text-sm font-semibold shadow-[0_2px_8px_rgba(46,109,164,0.28)] hover:shadow-[0_4px_16px_rgba(46,109,164,0.36)] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:translate-y-0"
+      className="inline-flex items-center gap-2 px-4.5 py-2.5 rounded-xl text-white text-sm font-semibold shadow-[0_2px_8px_rgba(37,99,235,0.28)] hover:shadow-[0_4px_16px_rgba(37,99,235,0.36)] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:translate-y-0"
       style={{ background: `linear-gradient(135deg, ${PRIMARY} 0%, ${PRIMARY_DARK} 100%)` }}
     >
       {Icon && <Icon size={16} strokeWidth={2.25} />}
@@ -210,7 +210,7 @@ function BotonSecundario({ children, onClick, icon: Icon }) {
   return (
     <button
       onClick={onClick}
-      className="inline-flex items-center gap-2 px-4.5 py-2.5 rounded-xl text-sm font-semibold border border-[#E1E8F0] text-[#1C3550] bg-white hover:bg-[#EDF2F8] hover:border-[#E1E8F0] shadow-sm transition-all duration-200"
+      className="inline-flex items-center gap-2 px-4.5 py-2.5 rounded-xl text-sm font-semibold border border-[#E5E7EB] text-[#111827] bg-white hover:bg-[#F3F4F6] hover:border-[#E5E7EB] shadow-sm transition-all duration-200"
     >
       {Icon && <Icon size={16} strokeWidth={2.25} />}
       {children}
@@ -224,8 +224,8 @@ function PillFiltro({ activo, onClick, children }) {
       className={cx(
         "px-4 py-1.5 rounded-full text-sm font-semibold border transition-all duration-200",
         activo
-          ? "text-white border-transparent shadow-[0_2px_10px_rgba(46,109,164,0.3)]"
-          : "text-[#1C3550] border-[#E1E8F0] bg-white hover:border-[#E1E8F0] hover:bg-[#EDF2F8]"
+          ? "text-white border-transparent shadow-[0_2px_10px_rgba(37,99,235,0.3)]"
+          : "text-[#111827] border-[#E5E7EB] bg-white hover:border-[#E5E7EB] hover:bg-[#F3F4F6]"
       )}
       style={activo ? { background: `linear-gradient(135deg, ${PRIMARY} 0%, ${PRIMARY_DARK} 100%)` } : {}}
     >
@@ -240,8 +240,8 @@ function Tarjeta({ children, className = "", onClick }) {
     <div
       onClick={onClick}
       className={cx(
-        "bg-white rounded-2xl border border-[#E1E8F0] shadow-[0_1px_3px_rgba(6,16,28,0.06)]",
-        onClick && "cursor-pointer hover:shadow-[0_8px_24px_rgba(6,16,28,0.08)] hover:border-[#E1E8F0] hover:-translate-y-0.5 transition-all duration-300",
+        "bg-white rounded-2xl border border-[#E5E7EB] shadow-[0_1px_3px_rgba(6,16,28,0.06)]",
+        onClick && "cursor-pointer hover:shadow-[0_8px_24px_rgba(6,16,28,0.08)] hover:border-[#E5E7EB] hover:-translate-y-0.5 transition-all duration-300",
         className
       )}
     >
@@ -251,19 +251,19 @@ function Tarjeta({ children, className = "", onClick }) {
 }
 
 // ─── Tarjeta de estadística grande (panel principal) ─────────────────
-function TarjetaStat({ titulo, valor, subtitulo, Icon, tintClass = "bg-[#2E6DA4]/10 text-[#2E6DA4]", valorClass = "text-[#1C3550]" }) {
+function TarjetaStat({ titulo, valor, subtitulo, Icon, tintClass = "bg-[#2563EB]/10 text-[#2563EB]", valorClass = "text-[#111827]" }) {
   return (
     <Tarjeta className="overflow-hidden group">
       <div className="h-[3px]" style={{ background: GOLD }} />
       <div className="p-6">
         <div className="flex items-center justify-between mb-2">
-          <p className="text-sm font-semibold tracking-wide text-[#5B6B7E]">{titulo}</p>
+          <p className="text-sm font-semibold tracking-wide text-[#4B5563]">{titulo}</p>
           <div className={cx("p-2.5 rounded-xl group-hover:scale-110 transition-transform", tintClass)}>
             <Icon size={19} />
           </div>
         </div>
         <p className={cx("text-4xl font-semibold", valorClass)}>{valor}</p>
-        {subtitulo && <p className="text-sm font-medium text-[#5B6B7E] mt-2">{subtitulo}</p>}
+        {subtitulo && <p className="text-sm font-medium text-[#4B5563] mt-2">{subtitulo}</p>}
       </div>
     </Tarjeta>
   );
@@ -271,8 +271,8 @@ function TarjetaStat({ titulo, valor, subtitulo, Icon, tintClass = "bg-[#2E6DA4]
 
 // ─── Avatar de iniciales (para filas de tabla y tarjetas) ─────────────
 const AVATAR_TONOS = [
-  { bg: "#2E6DA41A", fg: "#2E6DA4" }, { bg: "#8c1c1c1A", fg: "#8c1c1c" },
-  { bg: "#8FB3D91A", fg: "#8A6A2E" }, { bg: "#2E6DA41A", fg: "#2E6DA4" },
+  { bg: "#2563EB1A", fg: "#2563EB" }, { bg: "#8c1c1c1A", fg: "#8c1c1c" },
+  { bg: "#8FB3D91A", fg: "#8A6A2E" }, { bg: "#2563EB1A", fg: "#2563EB" },
   { bg: "#7c3aed1A", fg: "#7c3aed" },
 ];
 function Avatar({ nombre = "" }) {
@@ -295,9 +295,9 @@ function Modal({ open, onClose, title, children, wide }) {
         className={cx("bg-white rounded-2xl shadow-[0_24px_64px_rgba(6,16,28,0.28)] w-full max-h-[90vh] overflow-y-auto animate-[modalIn_0.18s_ease-out]", wide ? "max-w-2xl" : "max-w-md")}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#E1E8F0]">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#E5E7EB]">
           <h3 className="font-semibold text-lg tracking-tight" style={{ color: PRIMARY }}>{title}</h3>
-          <button onClick={onClose} className="text-[#5B6B7E] hover:text-[#1C3550] rounded-lg p-1.5 hover:bg-[#EDF2F8] transition-colors">
+          <button onClick={onClose} className="text-[#4B5563] hover:text-[#111827] rounded-lg p-1.5 hover:bg-[#F3F4F6] transition-colors">
             <X size={18} />
           </button>
         </div>
@@ -310,12 +310,12 @@ function Modal({ open, onClose, title, children, wide }) {
 function Field({ label, children }) {
   return (
     <label className="block mb-3.5">
-      <span className="block text-[13px] font-medium text-[#1C3550] mb-1.5">{label}</span>
+      <span className="block text-[13px] font-medium text-[#111827] mb-1.5">{label}</span>
       {children}
     </label>
   );
 }
-const inputCls = "w-full border border-[#E1E8F0] rounded-xl px-3.5 py-2.5 text-sm text-[#1C3550] bg-white focus:outline-none focus:ring-4 focus:ring-[#2E6DA4]/10 focus:border-[#2E6DA4] transition-all duration-200";
+const inputCls = "w-full border border-[#E5E7EB] rounded-xl px-3.5 py-2.5 text-sm text-[#111827] bg-white focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB] transition-all duration-200";
 
 // ─── Rutas de Firestore ancladas al club (multi-cliente) ─────────────
 function coleccionClub(nombre) { return collection(db, "clubes", CLUB_ID, nombre); }
@@ -562,14 +562,14 @@ const GOLFB_APPS = [
   { id: "academia", nombre: "Academia", color: "#B03A2E", url: "https://academia.golfb.es/", Icon: GraduationCap },
   { id: "mantenimiento", nombre: "Mantenimiento", color: "#1A5C2A", url: "https://mantenimiento.golfb.es/", Icon: Wrench },
   { id: "recepcion", nombre: "Recepción", color: "#7C2A35", url: "https://recepciongcr.golfb.es/", Icon: ClipboardCheck },
-  { id: "proshop", nombre: "Proshop", color: "#2E6DA4", url: "https://proshop.golfb.es/", Icon: ShoppingCart },
+  { id: "proshop", nombre: "Proshop", color: "#2563EB", url: "https://proshop.golfb.es/", Icon: ShoppingCart },
   { id: "finanzas", nombre: "Finanzas", color: "#8E969E", url: "https://finanzas.golfb.es/", Icon: Wallet },
   { id: "master", nombre: "Golf B Máster", color: "#C9A227", url: "https://master.golfb.es/", Icon: Home },
 ];
 function AppSwitcher({ actual }) {
   return (
     <div className="px-6 pb-4">
-      <p className="text-[10px] text-white/30 uppercase font-semibold mb-2.5 tracking-wider">Cambiar de app</p>
+      <p className="text-[10px] text-[#9CA3AF] uppercase font-semibold mb-2.5 tracking-wider">Cambiar de app</p>
       <div className="flex items-center gap-2">
         {GOLFB_APPS.map((app) => {
           const esActual = app.id === actual;
@@ -582,7 +582,7 @@ function AppSwitcher({ actual }) {
               title={app.nombre}
               className={cx(
                 "w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0",
-                esActual ? "ring-2 ring-white/70 cursor-default" : "opacity-60 hover:opacity-100 hover:scale-110"
+                esActual ? "ring-2 ring-offset-2 ring-[#111827]/40 cursor-default" : "opacity-60 hover:opacity-100 hover:scale-110"
               )}
               style={{ background: `${app.color}` }}
               onClick={(e) => { if (esActual) e.preventDefault(); }}
@@ -603,10 +603,10 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
       {abierto && <div className="fixed inset-0 bg-black/40 z-30 lg:hidden" onClick={() => setAbierto(false)} />}
       <aside
         className={cx(
-          "fixed lg:static inset-y-0 left-0 z-40 w-64 flex-shrink-0 text-white flex flex-col transition-transform",
+          "fixed lg:static inset-y-0 left-0 z-40 w-64 flex-shrink-0 text-[#111827] bg-white border-r border-[#E5E7EB] flex flex-col transition-transform",
           abierto ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         )}
-        style={{ background: `linear-gradient(180deg, ${SIDEBAR_DARK} 0%, #050D16 100%)` }}
+        
       >
         <div className="px-6 py-6">
           <div className="flex items-center gap-3">
@@ -614,13 +614,13 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
             <div className="w-px h-8" style={{ background: GOLD_SOFT }} />
             <img src={LOGO_GCR} alt="Golf Ciudad Real" style={{ height: 42, objectFit: "contain", borderRadius: 6 }} />
           </div>
-          <p className="text-[10.5px] mt-3 uppercase tracking-[0.2em]" style={{ color: GOLD }}>Proshop &amp; Recepción</p>
+          <p className="text-[10.5px] mt-3 uppercase tracking-[0.2em] font-semibold text-[#6B7280]">Proshop &amp; Recepción</p>
           <div className="mt-5 h-px" style={{ background: `linear-gradient(90deg, ${GOLD_SOFT}, transparent)` }} />
         </div>
         <nav className="flex-1 overflow-y-auto px-3 space-y-6 mt-2">
           {NAV_GROUPS.map((g0) => { const g = { ...g0, items: g0.items.filter((it) => !it.soloSuper || userRole === "superadmin") }; return (
             <div key={g.label}>
-              <p className="text-white/35 text-[10px] font-semibold uppercase tracking-[0.14em] px-3.5 mb-2">{g.label}</p>
+              <p className="text-[#9CA3AF] text-[10px] font-semibold uppercase tracking-[0.14em] px-3.5 mb-2">{g.label}</p>
               <div className="space-y-0.5">
                 {g.items.map(({ id, label, Icon }) => {
                   const activo = vista === id;
@@ -630,14 +630,14 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
                       onClick={() => { setVista(id); setAbierto(false); }}
                       className={cx(
                         "relative w-full flex items-center gap-3 pl-3.5 pr-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
-                        activo ? "text-white" : "text-white/60 hover:bg-white/[0.06] hover:text-white/90"
+                        activo ? "text-[#111827] font-semibold" : "text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]"
                       )}
-                      style={activo ? { background: "rgba(174,184,194,0.14)" } : {}}
+                      style={activo ? { background: "#EFF3FE" } : {}}
                     >
                       {activo && (
                         <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full" style={{ background: GOLD }} />
                       )}
-                      <Icon size={18} strokeWidth={1.9} className={activo ? "opacity-100" : "opacity-60"} style={activo ? { color: GOLD } : {}} />
+                      <Icon size={18} strokeWidth={1.9} style={{ color: activo ? GOLD : "#6B7280" }} />
                       {label}
                     </button>
                   );
@@ -647,24 +647,24 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
           ); })}
         </nav>
         {userRole === "superadmin" ? <AppSwitcher actual="proshop" /> : (userRole === "recepcion" || userRole === "responsable_recepcion") && (
-          <a href="https://recepciongcr.golfb.es/" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium" style={{ background: "#7C2A35", color: "#fff" }}>
+          <a href="https://recepciongcr.golfb.es/" className="mx-4 mb-3 flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium" style={{ background: "#7C2A35", color: "#fff" }}>
             <ClipboardCheck size={16} /> Volver a Recepción
           </a>
         )}
         {currentUser && (
-          <div className="px-6 py-3.5 border-t border-white/[0.08] flex items-center justify-between gap-2">
+          <div className="px-6 py-3.5 border-t border-[#E5E7EB] flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <p className="text-[10px] text-white/40 uppercase font-semibold tracking-wider">{etiquetasRol[userRole] || userRole}</p>
-              <p className="text-xs text-white/75 truncate">{currentUser.email}</p>
+              <p className="text-[10px] text-[#9CA3AF] uppercase font-semibold tracking-wider">{etiquetasRol[userRole] || userRole}</p>
+              <p className="text-xs text-[#374151] truncate">{currentUser.email}</p>
             </div>
-            <button onClick={() => signOut(auth)} title="Cerrar sesión" className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.08] transition-colors flex-shrink-0">
+            <button onClick={() => signOut(auth)} title="Cerrar sesión" className="p-1.5 rounded-lg text-[#6B7280] hover:text-[#111827] hover:bg-[#F3F4F6] transition-colors flex-shrink-0">
               <LogOut size={16} />
             </button>
           </div>
         )}
-        <div className="px-6 py-4 border-t border-white/[0.08] mt-auto">
-          <p className="text-[10px] text-white/40 uppercase font-semibold mb-0.5 tracking-wider">Club</p>
-          <p className="font-medium text-sm text-white/85 truncate">Golf Ciudad Real C.D.</p>
+        <div className="px-6 py-4 border-t border-[#E5E7EB] mt-auto">
+          <p className="text-[10px] text-[#9CA3AF] uppercase font-semibold mb-0.5 tracking-wider">Club</p>
+          <p className="font-medium text-sm text-[#374151] truncate">Golf Ciudad Real C.D.</p>
         </div>
       </aside>
     </>
@@ -673,9 +673,9 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
 
 function TopBar({ setAbierto, titulo }) {
   return (
-    <div className="lg:hidden flex items-center gap-3 px-4 py-3 border-b border-[#E1E8F0] bg-white sticky top-0 z-20">
-      <button onClick={() => setAbierto(true)} className="p-1.5 rounded-md hover:bg-[#EDF2F8]"><Menu size={20} /></button>
-      <p className="text-sm text-[#5B6B7E]">Golf B · {titulo}</p>
+    <div className="lg:hidden flex items-center gap-3 px-4 py-3 border-b border-[#E5E7EB] bg-white sticky top-0 z-20">
+      <button onClick={() => setAbierto(true)} className="p-1.5 rounded-md hover:bg-[#F3F4F6]"><Menu size={20} /></button>
+      <p className="text-sm text-[#4B5563]">Golf B · {titulo}</p>
     </div>
   );
 }
@@ -691,45 +691,27 @@ const GOLD_BRIGHT = "#7EC0FF";    // azul luminoso para la cifra protagonista
 // la cifra de ventas del día como protagonista y el resto de indicadores
 // como chips compactos sobre la propia franja.
 function HeroVentas({ totalHoy, ventasHoyCount, ticketMedio, fichadosCount, bajoStockCount }) {
+  const caja = (titulo, valor, aviso) => (
+    <div className="rounded-xl px-4 py-3 border" style={{ background: aviso ? "#FEF2F2" : "#F9FAFB", borderColor: aviso ? "#FECACA" : "#E5E7EB" }}>
+      <p className="text-[11px] font-semibold uppercase tracking-wider mb-1" style={{ color: aviso ? "#B91C1C" : "#6B7280" }}>{titulo}</p>
+      <p className="text-lg font-semibold" style={{ color: aviso ? "#B91C1C" : "#111827" }}>{valor}</p>
+    </div>
+  );
   return (
-    <div
-      className="relative rounded-2xl overflow-hidden px-6 py-6 sm:px-7 sm:py-7 mb-7"
-      style={{
-        backgroundImage: `repeating-linear-gradient(135deg, ${FAIRWAY_DEEP} 0px, ${FAIRWAY_DEEP} 34px, ${FAIRWAY_LIGHT} 34px, ${FAIRWAY_LIGHT} 68px)`,
-      }}
-    >
-      <div className="flex items-center justify-between mb-6">
-        <p className="text-[11px] font-semibold tracking-[0.16em]" style={{ color: GOLD_BRIGHT }}>PROSHOP · GOLF B</p>
-        <div className="flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-medium text-white" style={{ background: "rgba(255,255,255,0.12)" }}>
-          <span className="w-1.5 h-1.5 rounded-full" style={{ background: "#7BD79A" }} />
-          Tienda abierta
-        </div>
+    <div className="rounded-2xl bg-white border border-[#E5E7EB] px-6 py-6 sm:px-8 sm:py-7 mb-7 shadow-sm">
+      <div className="flex items-center justify-between mb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#6B7280]">Ventas de hoy</p>
+        <span className="flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium bg-[#ECFDF5] text-[#047857]"><span className="w-2 h-2 rounded-full bg-[#10B981]" /> Tienda abierta</span>
       </div>
-      <div className="grid grid-cols-1 lg:grid-cols-[1.5fr,1fr] gap-5 items-end">
+      <div className="grid grid-cols-1 lg:grid-cols-[1.4fr,1fr] gap-6 items-end">
         <div>
-          <p className="text-[11px] font-semibold tracking-[0.16em] mb-1" style={{ color: "rgba(248,250,249,0.55)" }}>VENTAS DE HOY</p>
-          <p className="font-semibold leading-none text-[44px] sm:text-[52px]" style={{ fontFamily: "'Exo 2', " + FONT_SANS, fontStyle: "italic", color: GOLD_BRIGHT }}>
-            {euros(totalHoy)}
-          </p>
-          <p className="text-xs mt-2" style={{ color: "rgba(248,250,249,0.65)" }}>
-            {ventasHoyCount === 1 ? "1 ticket registrado" : `${ventasHoyCount} tickets registrados`}
-          </p>
+          <p className="font-bold leading-none text-[44px] sm:text-[52px] text-[#111827]">{euros(totalHoy)}</p>
+          <p className="text-sm mt-2 text-[#4B5563]">{ventasHoyCount === 1 ? "1 ticket registrado" : `${ventasHoyCount} tickets registrados`}</p>
         </div>
-        <div className="grid grid-cols-2 gap-2.5">
-          <div className="rounded-xl px-3.5 py-2.5" style={{ background: "rgba(255,255,255,0.1)" }}>
-            <p className="text-[10px] font-semibold tracking-[0.08em] mb-1" style={{ color: "rgba(248,250,249,0.6)" }}>TICKET MEDIO</p>
-            <p className="text-[17px] font-semibold text-white">{euros(ticketMedio)}</p>
-          </div>
-          <div className="rounded-xl px-3.5 py-2.5" style={{ background: "rgba(255,255,255,0.1)" }}>
-            <p className="text-[10px] font-semibold tracking-[0.08em] mb-1" style={{ color: "rgba(248,250,249,0.6)" }}>EN TURNO</p>
-            <p className="text-[17px] font-semibold text-white">{fichadosCount}</p>
-          </div>
-          <div className="col-span-2 rounded-xl px-3.5 py-2.5" style={{ background: bajoStockCount > 0 ? "rgba(193,66,42,0.22)" : "rgba(255,255,255,0.1)" }}>
-            <p className="text-[10px] font-semibold tracking-[0.08em] mb-1" style={{ color: bajoStockCount > 0 ? "#F3B9A8" : "rgba(248,250,249,0.6)" }}>BAJO STOCK</p>
-            <p className="text-[17px] font-semibold text-white">
-              {bajoStockCount === 0 ? "Todo en orden" : bajoStockCount === 1 ? "1 producto bajo mínimo" : `${bajoStockCount} productos bajo mínimo`}
-            </p>
-          </div>
+        <div className="grid grid-cols-2 gap-3">
+          {caja("Ticket medio", euros(ticketMedio))}
+          {caja("En turno", fichadosCount)}
+          <div className="col-span-2">{caja("Bajo stock", bajoStockCount === 0 ? "Todo en orden" : bajoStockCount === 1 ? "1 producto bajo mínimo" : `${bajoStockCount} productos bajo mínimo`, bajoStockCount > 0)}</div>
         </div>
       </div>
     </div>
@@ -748,7 +730,7 @@ function VentaRapida({ categorias, onAbrir }) {
   const destacadas = categorias.datos.slice(0, 4);
   return (
     <div className="mb-8">
-      <p className="text-[12px] font-semibold tracking-[0.04em] text-[#1C3550] mb-3">VENTA RÁPIDA</p>
+      <p className="text-[12px] font-semibold tracking-[0.04em] text-[#111827] mb-3">VENTA RÁPIDA</p>
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
         {destacadas.map((c, i) => {
           const tono = COLORES_VENTA_RAPIDA[i % COLORES_VENTA_RAPIDA.length];
@@ -783,13 +765,13 @@ function UltimasVentas({ ventas }) {
   const filas = ventas.datos.slice(0, 6);
   return (
     <div>
-      <p className="text-[12px] font-semibold tracking-[0.04em] text-[#1C3550] mb-3">ÚLTIMAS VENTAS</p>
+      <p className="text-[12px] font-semibold tracking-[0.04em] text-[#111827] mb-3">ÚLTIMAS VENTAS</p>
       <Tarjeta className="overflow-hidden">
         {filas.length === 0 && (
-          <p className="text-sm text-[#5B6B7E] px-5 py-5 text-center">Todavía no hay ventas registradas.</p>
+          <p className="text-sm text-[#4B5563] px-5 py-5 text-center">Todavía no hay ventas registradas.</p>
         )}
         {filas.map((v, i) => (
-          <div key={v.id} className="flex items-center gap-3.5 px-5 py-3.5 border-b border-[#E1E8F0] last:border-0">
+          <div key={v.id} className="flex items-center gap-3.5 px-5 py-3.5 border-b border-[#E5E7EB] last:border-0">
             <span
               className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold flex-shrink-0"
               style={i === 0 ? { background: GOLD, color: PRIMARY_DARK } : { background: "#2A4560", color: "#9AA7B5" }}
@@ -797,8 +779,8 @@ function UltimasVentas({ ventas }) {
               {String(i + 1).padStart(2, "0")}
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-[#1C3550] truncate">Ticket {String(v.numeroTicket).startsWith("T") ? "" : "#"}{v.numeroTicket}</p>
-              <p className="text-[11.5px] text-[#5B6B7E] truncate">{v.empleadoNombre} · {horaCorta(v.creadoEn)}</p>
+              <p className="text-sm font-medium text-[#111827] truncate">Ticket {String(v.numeroTicket).startsWith("T") ? "" : "#"}{v.numeroTicket}</p>
+              <p className="text-[11.5px] text-[#4B5563] truncate">{v.empleadoNombre} · {horaCorta(v.creadoEn)}</p>
             </div>
             <span className="text-sm font-semibold flex-shrink-0" style={{ color: FAIRWAY_DEEP }}>{euros(v.total)}</span>
           </div>
@@ -848,11 +830,11 @@ function Panel({ ventas, productos, fichajes, categorias, onAbrirVentas, cajaHoy
 
       {bajoStock.length > 0 && (
         <Tarjeta className="p-6 mb-8">
-          <p className="font-medium text-[#1C3550] mb-3">Productos por reponer</p>
+          <p className="font-medium text-[#111827] mb-3">Productos por reponer</p>
           <div className="space-y-2">
             {bajoStock.slice(0, 6).map((p) => (
-              <div key={p.id} className="flex items-center justify-between text-sm py-1.5 border-b border-[#E1E8F0] last:border-0">
-                <span className="text-[#1C3550]">{p.nombre}</span>
+              <div key={p.id} className="flex items-center justify-between text-sm py-1.5 border-b border-[#E5E7EB] last:border-0">
+                <span className="text-[#111827]">{p.nombre}</span>
                 <Badge tone="ambar">{p.stockActual ?? 0} / mín. {p.stockMinimo ?? 0}</Badge>
               </div>
             ))}
@@ -929,8 +911,8 @@ function Fichajes({ empleados, fichajes }) {
     <div>
       <Cabecera titulo="Fichajes" subtitulo="Control de jornada del equipo de Proshop y Recepción." />
       {usaMaster && (
-        <p className="text-xs text-[#5B6B7E] mb-4">
-          ✅ Plantilla gestionada desde <span className="text-[#1C3550] font-medium">Golf B Máster → 👷 Personal</span> (departamentos Recepción y Dirección).
+        <p className="text-xs text-[#4B5563] mb-4">
+          ✅ Plantilla gestionada desde <span className="text-[#111827] font-medium">Golf B Máster → 👷 Personal</span> (departamentos Recepción y Dirección).
         </p>
       )}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 mb-8">
@@ -938,8 +920,8 @@ function Fichajes({ empleados, fichajes }) {
           const abierto = abiertoPara(e.nombre);
           return (
             <Tarjeta key={e.id} className="p-6">
-              <p className="font-medium text-[#1C3550]">{e.nombre}</p>
-              <p className="text-xs text-[#5B6B7E] mb-3">{e.rol}</p>
+              <p className="font-medium text-[#111827]">{e.nombre}</p>
+              <p className="text-xs text-[#4B5563] mb-3">{e.rol}</p>
               {abierto ? (
                 <>
                   <Badge tone="verde">En jornada desde {horaCorta(abierto.entrada)}</Badge>
@@ -958,15 +940,15 @@ function Fichajes({ empleados, fichajes }) {
       </div>
 
       <Tarjeta className="p-6">
-        <p className="font-medium text-[#1C3550] mb-3">Historial reciente</p>
+        <p className="font-medium text-[#111827] mb-3">Historial reciente</p>
         <div className="space-y-2">
           {fichajes.datos.slice(0, 15).map((f) => (
-            <div key={f.id} className="flex items-center justify-between text-sm py-1.5 border-b border-[#E1E8F0] last:border-0">
-              <span className="text-[#1C3550]">{f.empleadoNombre}</span>
-              <span className="text-[#5B6B7E]">{fechaCorta(f.entrada)} · {horaCorta(f.entrada)} → {f.salida ? horaCorta(f.salida) : "—"}</span>
+            <div key={f.id} className="flex items-center justify-between text-sm py-1.5 border-b border-[#E5E7EB] last:border-0">
+              <span className="text-[#111827]">{f.empleadoNombre}</span>
+              <span className="text-[#4B5563]">{fechaCorta(f.entrada)} · {horaCorta(f.entrada)} → {f.salida ? horaCorta(f.salida) : "—"}</span>
             </div>
           ))}
-          {fichajes.datos.length === 0 && <p className="text-sm text-[#5B6B7E]">Sin fichajes todavía.</p>}
+          {fichajes.datos.length === 0 && <p className="text-sm text-[#4B5563]">Sin fichajes todavía.</p>}
         </div>
       </Tarjeta>
 
@@ -1020,7 +1002,7 @@ function ModalCaja({ open, onClose, accion, empleados, efectivoEsperado, onConfi
         <input type="number" step="0.01" min="0" value={importe} onChange={(e) => setImporte(e.target.value)} className={inputCls} placeholder="0,00" />
       </Field>
       {!esApertura && (
-        <p className="text-xs text-[#5B6B7E] -mt-2.5 mb-3.5">Efectivo esperado según ventas del día: <strong>{euros(efectivoEsperado)}</strong></p>
+        <p className="text-xs text-[#4B5563] -mt-2.5 mb-3.5">Efectivo esperado según ventas del día: <strong>{euros(efectivoEsperado)}</strong></p>
       )}
       <Field label="Notas (opcional)">
         <textarea rows={2} value={notas} onChange={(e) => setNotas(e.target.value)} className={inputCls} placeholder="Cualquier incidencia a registrar…" />
@@ -1085,8 +1067,8 @@ function Caja({ caja, ventas, empleados }) {
       {!cajaHoy && (
         <Tarjeta className="p-8 text-center mb-8">
           <Lock size={28} className="mx-auto mb-3" style={{ color: MUTED_TEXT }} />
-          <p className="font-medium text-[#1C3550] mb-1">La caja de hoy todavía no está abierta</p>
-          <p className="text-sm text-[#5B6B7E] mb-5">Indica el fondo inicial para empezar a vender con el arqueo controlado.</p>
+          <p className="font-medium text-[#111827] mb-1">La caja de hoy todavía no está abierta</p>
+          <p className="text-sm text-[#4B5563] mb-5">Indica el fondo inicial para empezar a vender con el arqueo controlado.</p>
           <div className="flex justify-center">
             <BotonPrimario icon={Unlock} onClick={() => setModal("apertura")}>Abrir caja</BotonPrimario>
           </div>
@@ -1098,27 +1080,27 @@ function Caja({ caja, ventas, empleados }) {
           <div className="flex items-start justify-between flex-wrap gap-3 mb-5">
             <div>
               <Badge tone="verde">Caja abierta</Badge>
-              <p className="text-sm text-[#5B6B7E] mt-2">
+              <p className="text-sm text-[#4B5563] mt-2">
                 Abierta por {cajaHoy.empleadoAperturaNombre} a las {horaCorta(cajaHoy.horaApertura)} · Fondo inicial {euros(cajaHoy.fondoInicial)}
               </p>
             </div>
             <BotonPrimario icon={Lock} onClick={() => setModal("cierre")}>Cerrar caja</BotonPrimario>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="bg-[#EDF2F8] rounded-xl p-3.5">
-              <p className="text-[11px] font-semibold text-[#5B6B7E] mb-1">Efectivo</p>
-              <p className="text-base font-semibold text-[#1C3550]">{euros(ventasEfectivo)}</p>
+            <div className="bg-[#F3F4F6] rounded-xl p-3.5">
+              <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Efectivo</p>
+              <p className="text-base font-semibold text-[#111827]">{euros(ventasEfectivo)}</p>
             </div>
-            <div className="bg-[#EDF2F8] rounded-xl p-3.5">
-              <p className="text-[11px] font-semibold text-[#5B6B7E] mb-1">Tarjeta</p>
-              <p className="text-base font-semibold text-[#1C3550]">{euros(ventasTarjeta)}</p>
+            <div className="bg-[#F3F4F6] rounded-xl p-3.5">
+              <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Tarjeta</p>
+              <p className="text-base font-semibold text-[#111827]">{euros(ventasTarjeta)}</p>
             </div>
-            <div className="bg-[#EDF2F8] rounded-xl p-3.5">
-              <p className="text-[11px] font-semibold text-[#5B6B7E] mb-1">Bono/Socio</p>
-              <p className="text-base font-semibold text-[#1C3550]">{euros(ventasBono)}</p>
+            <div className="bg-[#F3F4F6] rounded-xl p-3.5">
+              <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Bono/Socio</p>
+              <p className="text-base font-semibold text-[#111827]">{euros(ventasBono)}</p>
             </div>
-            <div className="bg-[#EDF2F8] rounded-xl p-3.5">
-              <p className="text-[11px] font-semibold text-[#5B6B7E] mb-1">Efectivo esperado</p>
+            <div className="bg-[#F3F4F6] rounded-xl p-3.5">
+              <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Efectivo esperado</p>
               <p className="text-base font-semibold" style={{ color: PRIMARY }}>{euros(efectivoEsperado)}</p>
             </div>
           </div>
@@ -1130,42 +1112,42 @@ function Caja({ caja, ventas, empleados }) {
           <div className="flex items-start justify-between flex-wrap gap-3 mb-5">
             <div>
               <Badge tone="neutral">Caja cerrada</Badge>
-              <p className="text-sm text-[#5B6B7E] mt-2">
+              <p className="text-sm text-[#4B5563] mt-2">
                 Cerrada por {cajaHoy.empleadoCierreNombre} a las {horaCorta(cajaHoy.horaCierre)}
               </p>
             </div>
             <BotonSecundario icon={Unlock} onClick={reabrirCaja}>Reabrir caja</BotonSecundario>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-4">
-            <div className="bg-[#EDF2F8] rounded-xl p-3.5">
-              <p className="text-[11px] font-semibold text-[#5B6B7E] mb-1">Fondo inicial</p>
-              <p className="text-base font-semibold text-[#1C3550]">{euros(cajaHoy.fondoInicial)}</p>
+            <div className="bg-[#F3F4F6] rounded-xl p-3.5">
+              <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Fondo inicial</p>
+              <p className="text-base font-semibold text-[#111827]">{euros(cajaHoy.fondoInicial)}</p>
             </div>
-            <div className="bg-[#EDF2F8] rounded-xl p-3.5">
-              <p className="text-[11px] font-semibold text-[#5B6B7E] mb-1">Efectivo esperado</p>
-              <p className="text-base font-semibold text-[#1C3550]">{euros(cajaHoy.efectivoEsperado)}</p>
+            <div className="bg-[#F3F4F6] rounded-xl p-3.5">
+              <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Efectivo esperado</p>
+              <p className="text-base font-semibold text-[#111827]">{euros(cajaHoy.efectivoEsperado)}</p>
             </div>
-            <div className="bg-[#EDF2F8] rounded-xl p-3.5">
-              <p className="text-[11px] font-semibold text-[#5B6B7E] mb-1">Efectivo contado</p>
-              <p className="text-base font-semibold text-[#1C3550]">{euros(cajaHoy.efectivoContado)}</p>
+            <div className="bg-[#F3F4F6] rounded-xl p-3.5">
+              <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Efectivo contado</p>
+              <p className="text-base font-semibold text-[#111827]">{euros(cajaHoy.efectivoContado)}</p>
             </div>
           </div>
           <ResumenDiferencia diferencia={cajaHoy.diferencia || 0} />
-          {cajaHoy.notasCierre && <p className="text-sm text-[#5B6B7E] mt-3">Notas: {cajaHoy.notasCierre}</p>}
+          {cajaHoy.notasCierre && <p className="text-sm text-[#4B5563] mt-3">Notas: {cajaHoy.notasCierre}</p>}
         </Tarjeta>
       )}
 
       <Tarjeta className="p-6">
-        <p className="font-medium text-[#1C3550] mb-3">Historial de cajas</p>
+        <p className="font-medium text-[#111827] mb-3">Historial de cajas</p>
         <div className="space-y-2">
           {historial.map((c) => (
-            <div key={c.id} className="flex items-center justify-between text-sm py-1.5 border-b border-[#E1E8F0] last:border-0">
-              <span className="text-[#1C3550]">{fechaCorta(c.fecha)}</span>
-              <span className="text-[#5B6B7E]">{c.estado === "cerrada" ? "Cerrada" : "Abierta"}</span>
+            <div key={c.id} className="flex items-center justify-between text-sm py-1.5 border-b border-[#E5E7EB] last:border-0">
+              <span className="text-[#111827]">{fechaCorta(c.fecha)}</span>
+              <span className="text-[#4B5563]">{c.estado === "cerrada" ? "Cerrada" : "Abierta"}</span>
               {c.estado === "cerrada" ? <ResumenDiferencia diferencia={c.diferencia || 0} /> : <Badge tone="ambar">Sin cerrar</Badge>}
             </div>
           ))}
-          {historial.length === 0 && <p className="text-sm text-[#5B6B7E]">Todavía no hay días anteriores registrados.</p>}
+          {historial.length === 0 && <p className="text-sm text-[#4B5563]">Todavía no hay días anteriores registrados.</p>}
         </div>
       </Tarjeta>
 
@@ -1233,29 +1215,29 @@ function SeccionTiendaOnline({ web, setWeb, productoId, nombreTPV, precioTPV }) 
   const principal = (i) => setWeb({ ...web, fotos: [fotos[i], ...fotos.filter((_, k) => k !== i)] });
 
   return (
-    <div className="mt-2 mb-4 rounded-2xl border border-[#E1E8F0] bg-[#F7FAFD] p-4">
+    <div className="mt-2 mb-4 rounded-2xl border border-[#E5E7EB] bg-[#F6F6F7] p-4">
       <div className="flex items-center justify-between gap-3 mb-3">
-        <div className="flex items-center gap-2 font-semibold text-[#1C3550]"><Globe size={17} /> Tienda online (shopgolf.eu)</div>
+        <div className="flex items-center gap-2 font-semibold text-[#111827]"><Globe size={17} /> Tienda online (shopgolf.eu)</div>
         <label className="flex items-center gap-2 cursor-pointer select-none">
-          <input type="checkbox" className="w-5 h-5 accent-[#2E6DA4]" checked={!!web.publicar} onChange={(e) => setWeb({ ...web, publicar: e.target.checked })} />
-          <span className={cx("text-sm font-medium", web.publicar ? "text-[#2E7D4F]" : "text-[#5B6B7E]")}>{web.publicar ? "Se vende en la web" : "No sale en la web"}</span>
+          <input type="checkbox" className="w-5 h-5 accent-[#2563EB]" checked={!!web.publicar} onChange={(e) => setWeb({ ...web, publicar: e.target.checked })} />
+          <span className={cx("text-sm font-medium", web.publicar ? "text-[#2E7D4F]" : "text-[#4B5563]")}>{web.publicar ? "Se vende en la web" : "No sale en la web"}</span>
         </label>
       </div>
 
       {web.publicar && (
         <>
           <div className="mb-4">
-            <span className="block text-[13px] font-medium text-[#1C3550] mb-1.5">Fotos (la primera es la principal)</span>
+            <span className="block text-[13px] font-medium text-[#111827] mb-1.5">Fotos (la primera es la principal)</span>
             <div className="flex flex-wrap gap-2.5">
               {fotos.map((f, i) => (
-                <div key={f} className={cx("relative w-24 h-24 rounded-xl overflow-hidden bg-white border-2", i === 0 ? "border-[#2E6DA4]" : "border-[#E1E8F0]")}>
+                <div key={f} className={cx("relative w-24 h-24 rounded-xl overflow-hidden bg-white border-2", i === 0 ? "border-[#2563EB]" : "border-[#E5E7EB]")}>
                   <img src={f} alt="" className="w-full h-full object-contain" />
                   <button type="button" title="Quitar foto" onClick={() => quitar(i)} className="absolute top-1 right-1 bg-white/90 rounded-full p-1 text-[#C64B3F] shadow"><X size={13} /></button>
                   {i > 0 && <button type="button" title="Hacer principal" onClick={() => principal(i)} className="absolute bottom-1 left-1 bg-white/90 rounded-full p-1 text-[#A97B24] shadow"><Star size={13} /></button>}
                 </div>
               ))}
               {fotos.length < 8 && (
-                <label className={cx("w-24 h-24 rounded-xl border-2 border-dashed border-[#B8C7D8] flex flex-col items-center justify-center gap-1 text-xs text-[#2E6DA4] bg-white", subiendo ? "opacity-60" : "cursor-pointer hover:bg-[#EDF2F8]")}>
+                <label className={cx("w-24 h-24 rounded-xl border-2 border-dashed border-[#B8C7D8] flex flex-col items-center justify-center gap-1 text-xs text-[#2563EB] bg-white", subiendo ? "opacity-60" : "cursor-pointer hover:bg-[#F3F4F6]")}>
                   {subiendo ? <Loader2 size={20} className="animate-spin" /> : <ImagePlus size={20} />}
                   {subiendo ? "Subiendo…" : "Añadir foto"}
                   <input type="file" accept="image/*" multiple className="hidden" disabled={subiendo} onChange={subir} />
@@ -1285,11 +1267,11 @@ function SeccionTiendaOnline({ web, setWeb, productoId, nombreTPV, precioTPV }) 
             <textarea rows={3} className={inputCls} value={web.descripcion} onChange={(e) => setWeb({ ...web, descripcion: e.target.value })} />
           </Field>
           <div className="flex flex-wrap gap-x-6 gap-y-2">
-            <label className="flex items-center gap-2 text-sm text-[#1C3550] cursor-pointer">
-              <input type="checkbox" className="w-4 h-4 accent-[#2E6DA4]" checked={!!web.nuevo} onChange={(e) => setWeb({ ...web, nuevo: e.target.checked })} /> Marcar como novedad
+            <label className="flex items-center gap-2 text-sm text-[#111827] cursor-pointer">
+              <input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={!!web.nuevo} onChange={(e) => setWeb({ ...web, nuevo: e.target.checked })} /> Marcar como novedad
             </label>
-            <label className="flex items-center gap-2 text-sm text-[#1C3550] cursor-pointer">
-              <input type="checkbox" className="w-4 h-4 accent-[#2E6DA4]" checked={web.pedible !== false} onChange={(e) => setWeb({ ...web, pedible: e.target.checked })} /> Se puede pedir sin stock (72/120 h)
+            <label className="flex items-center gap-2 text-sm text-[#111827] cursor-pointer">
+              <input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={web.pedible !== false} onChange={(e) => setWeb({ ...web, pedible: e.target.checked })} /> Se puede pedir sin stock (72/120 h)
             </label>
           </div>
         </>
@@ -1378,11 +1360,11 @@ function Productos({ productos, categorias }) {
       <Tarjeta className="overflow-hidden">
         <table className="w-full text-sm">
           <thead className="text-left">
-            <tr className="border-b border-[#E1E8F0]">
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#5B6B7E]">Producto</th>
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#5B6B7E]">Categoría</th>
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#5B6B7E]">Precio (IVA incl.)</th>
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#5B6B7E]">Stock</th>
+            <tr className="border-b border-[#E5E7EB]">
+              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Producto</th>
+              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Categoría</th>
+              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Precio (IVA incl.)</th>
+              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Stock</th>
               <th className="px-5 py-3.5"></th>
             </tr>
           </thead>
@@ -1391,26 +1373,26 @@ function Productos({ productos, categorias }) {
               const conIVA = (p.precioVentaSinIVA || 0) * (1 + (p.porcentajeIVA || 0) / 100);
               const bajo = (p.stockActual ?? 0) <= (p.stockMinimo ?? 0);
               return (
-                <tr key={p.id} className="border-b border-[#16324D] last:border-0 hover:bg-[#EDF2F8] transition-colors">
+                <tr key={p.id} className="border-b border-[#F0F1F3] last:border-0 hover:bg-[#F3F4F6] transition-colors">
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-3">
                       <Avatar nombre={p.nombre} />
-                      <span className="text-[#1C3550] font-medium">{p.nombre}</span>
+                      <span className="text-[#111827] font-medium">{p.nombre}</span>
                       {p.web?.publicar && <Badge tone={p.web?.fotos?.length ? "verde" : "dorado"}>{p.web?.fotos?.length ? "Web" : "Web · sin foto"}</Badge>}
                     </div>
                   </td>
-                  <td className="px-5 py-3 text-[#5B6B7E]">{p.categoria}</td>
-                  <td className="px-5 py-3 text-[#1C3550] font-medium">{euros(conIVA)}</td>
+                  <td className="px-5 py-3 text-[#4B5563]">{p.categoria}</td>
+                  <td className="px-5 py-3 text-[#111827] font-medium">{euros(conIVA)}</td>
                   <td className="px-5 py-3"><Badge tone={bajo ? "ambar" : "neutral"}>{p.stockActual ?? 0} {p.unidad}</Badge></td>
                   <td className="px-5 py-3 text-right">
-                    <button onClick={() => setModal(p)} className="p-1.5 text-[#5B6B7E] hover:text-[#1C3550] rounded-lg hover:bg-[#EDF2F8] transition-colors"><Pencil size={15} /></button>
-                    <button onClick={() => confirm(`¿Eliminar "${p.nombre}"?`) && borrarDoc("proshop_productos", p.id)} className="p-1.5 text-[#5B6B7E] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
+                    <button onClick={() => setModal(p)} className="p-1.5 text-[#4B5563] hover:text-[#111827] rounded-lg hover:bg-[#F3F4F6] transition-colors"><Pencil size={15} /></button>
+                    <button onClick={() => confirm(`¿Eliminar "${p.nombre}"?`) && borrarDoc("proshop_productos", p.id)} className="p-1.5 text-[#4B5563] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
                   </td>
                 </tr>
               );
             })}
             {lista.length === 0 && (
-              <tr><td colSpan={5} className="px-5 py-8 text-center text-[#5B6B7E]">No hay productos en esta categoría todavía.</td></tr>
+              <tr><td colSpan={5} className="px-5 py-8 text-center text-[#4B5563]">No hay productos en esta categoría todavía.</td></tr>
             )}
           </tbody>
         </table>
@@ -1472,7 +1454,7 @@ function htmlTicket(v, f) {
   @page{size:80mm auto;margin:3mm}body{font-family:"Courier New",monospace;font-size:12px;color:#111;width:74mm;margin:0 auto;padding:6px}
   .c{text-align:center}.n{text-align:right;white-space:nowrap}h1{font-family:Arial,sans-serif;font-size:16px;margin:4px 0 2px;letter-spacing:1px}
   .sub{font-size:10px;letter-spacing:2px;text-transform:uppercase}hr{border:0;border-top:1px dashed #333;margin:8px 0}table{width:100%;border-collapse:collapse}td{padding:2px 0;vertical-align:top}
-  .tot{font-size:16px;font-weight:bold}.btn{position:fixed;top:8px;right:8px;font-family:Arial;padding:8px 12px;background:#2E6DA4;color:#fff;border:0;border-radius:6px}@media print{.btn{display:none}}</style></head><body>
+  .tot{font-size:16px;font-weight:bold}.btn{position:fixed;top:8px;right:8px;font-family:Arial;padding:8px 12px;background:#2563EB;color:#fff;border:0;border-radius:6px}@media print{.btn{display:none}}</style></head><body>
   <button class="btn" onclick="print()">Imprimir / PDF</button>
   <div class="c"><h1>${escH(f.nombreComercial)}</h1><div class="sub">Proshop · Golf Ciudad Real</div><div style="margin-top:6px;font-size:11px">${emisorHTML(f)}</div></div><hr>
   <div class="c"><b>FACTURA SIMPLIFICADA</b><br>Nº ${escH(v.numeroTicket)}<br>${d.toLocaleDateString("es-ES")} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</div><hr>
@@ -1488,15 +1470,15 @@ function htmlFactura(v, f) {
   const lineas = (v.items || []).map((it) => `<tr><td>${escH(it.nombre)}</td><td class="n">${it.cantidad}</td><td class="n">${eurH(it.precioUnitarioSinIVA)}</td><td class="n">${eurH(it.baseImponible)}</td><td class="n">${Number(it.porcentajeIVA) || 0}%</td><td class="n">${eurH(it.cuotaIVA)}</td><td class="n"><b>${eurH(it.subtotal)}</b></td></tr>`).join("");
   const iva = desgloseIVA(v).map(([t, x]) => `<tr><td>${t}%</td><td class="n">${eurH(x.base)}</td><td class="n">${eurH(x.cuota)}</td></tr>`).join("");
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Factura ${escH(fa.numero)}</title><style>
-  @page{size:A4;margin:16mm}body{font-family:"Helvetica Neue",Arial,sans-serif;color:#1C3550;font-size:12px;margin:0;padding:28px}
-  .top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #2E6DA4;padding-bottom:14px}
-  .marca{font-size:24px;font-weight:800;letter-spacing:.5px}.marca small{display:block;font-size:10px;letter-spacing:3px;color:#6B7C90;font-weight:600;text-transform:uppercase;margin-top:2px}
-  .doc{text-align:right}.doc h1{margin:0;font-size:26px;letter-spacing:4px;color:#2E6DA4}.doc p{margin:3px 0;color:#5B6B7E}
-  .partes{display:flex;gap:20px;margin:22px 0}.caja{flex:1;border:1px solid #DCE4EE;border-radius:10px;padding:12px 14px;line-height:1.5}.caja h3{margin:0 0 6px;font-size:10px;letter-spacing:2px;color:#6B7C90;text-transform:uppercase}
-  table{width:100%;border-collapse:collapse}th{background:#1C3550;color:#fff;font-size:10.5px;text-align:left;padding:8px;font-weight:600}td{padding:8px;border-bottom:1px solid #E6ECF3}.n{text-align:right;white-space:nowrap}
-  .res{display:flex;justify-content:flex-end;margin-top:16px;gap:20px}.res table{width:auto;min-width:260px}.total td{font-size:16px;font-weight:800;color:#2E6DA4;border-top:2px solid #1C3550}
-  .nota{margin-top:22px;font-size:11px;color:#5B6B7E;border-left:3px solid #2E6DA4;padding-left:10px}.pie{margin-top:30px;font-size:10px;color:#8A98A8;text-align:center}
-  .btn{position:fixed;top:12px;right:12px;padding:8px 14px;background:#2E6DA4;color:#fff;border:0;border-radius:6px}@media print{.btn{display:none}body{padding:0}}</style></head><body>
+  @page{size:A4;margin:16mm}body{font-family:"Helvetica Neue",Arial,sans-serif;color:#111827;font-size:12px;margin:0;padding:28px}
+  .top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #2563EB;padding-bottom:14px}
+  .marca{font-size:24px;font-weight:800;letter-spacing:.5px}.marca small{display:block;font-size:10px;letter-spacing:3px;color:#6B7280;font-weight:600;text-transform:uppercase;margin-top:2px}
+  .doc{text-align:right}.doc h1{margin:0;font-size:26px;letter-spacing:4px;color:#2563EB}.doc p{margin:3px 0;color:#4B5563}
+  .partes{display:flex;gap:20px;margin:22px 0}.caja{flex:1;border:1px solid #DCE4EE;border-radius:10px;padding:12px 14px;line-height:1.5}.caja h3{margin:0 0 6px;font-size:10px;letter-spacing:2px;color:#6B7280;text-transform:uppercase}
+  table{width:100%;border-collapse:collapse}th{background:#111827;color:#fff;font-size:10.5px;text-align:left;padding:8px;font-weight:600}td{padding:8px;border-bottom:1px solid #E6ECF3}.n{text-align:right;white-space:nowrap}
+  .res{display:flex;justify-content:flex-end;margin-top:16px;gap:20px}.res table{width:auto;min-width:260px}.total td{font-size:16px;font-weight:800;color:#2563EB;border-top:2px solid #111827}
+  .nota{margin-top:22px;font-size:11px;color:#4B5563;border-left:3px solid #2563EB;padding-left:10px}.pie{margin-top:30px;font-size:10px;color:#6B7280;text-align:center}
+  .btn{position:fixed;top:12px;right:12px;padding:8px 14px;background:#2563EB;color:#fff;border:0;border-radius:6px}@media print{.btn{display:none}body{padding:0}}</style></head><body>
   <button class="btn" onclick="print()">Imprimir / Guardar PDF</button>
   <div class="top"><div class="marca">${escH(f.nombreComercial)}<small>Proshop · Golf Ciudad Real</small></div>
   <div class="doc"><h1>FACTURA</h1><p>Nº <b>${escH(fa.numero)}</b></p><p>Fecha de expedición: ${new Date(fa.fecha + "T12:00:00").toLocaleDateString("es-ES")}</p><p>Fecha de la operación: ${d.toLocaleDateString("es-ES")}</p></div></div>
@@ -1559,7 +1541,7 @@ function ModalConvertirFactura({ open, onClose, venta, fiscal }) {
   const campo = (k, l, ph) => <Field label={l}><input className={inputCls} value={c[k]} placeholder={ph} onChange={(e) => setC({ ...c, [k]: e.target.value })} /></Field>;
   return (
     <Modal open={open} onClose={onClose} title={`Factura del ticket ${venta.numeroTicket}`}>
-      <p className="text-xs text-[#5B6B7E] mb-3">Se emitirá una factura con número correlativo que sustituye a esta factura simplificada.</p>
+      <p className="text-xs text-[#4B5563] mb-3">Se emitirá una factura con número correlativo que sustituye a esta factura simplificada.</p>
       {campo("nombre", "Nombre o razón social *")}
       {campo("nif", "NIF / CIF *")}
       {campo("direccion", "Dirección *")}
@@ -1655,7 +1637,7 @@ function TPV({ productos, empleados, siguienteTicket }) {
       <Cabecera titulo="Ventas (TPV)" subtitulo="Registro rápido de ventas con IVA desglosado." />
       <Modal open={!!ultimaVenta} onClose={() => setUltimaVenta(null)} title={ultimaVenta ? `✅ Venta cobrada · ${ultimaVenta.numeroTicket}` : ""}>
         {ultimaVenta && <div className="text-sm">
-          <p className="text-[#5B6B7E]">Total <b className="text-[#1C3550]">{euros(ultimaVenta.total)}</b> · {ultimaVenta.metodoPago}</p>
+          <p className="text-[#4B5563]">Total <b className="text-[#111827]">{euros(ultimaVenta.total)}</b> · {ultimaVenta.metodoPago}</p>
           <AccionesDocumento venta={ultimaVenta} fiscal={fiscal} />
         </div>}
       </Modal>
@@ -1671,36 +1653,36 @@ function TPV({ productos, empleados, siguienteTicket }) {
                     <Plus size={13} color="white" strokeWidth={2.5} />
                   </div>
                 </div>
-                <p className="text-sm font-medium text-[#1C3550] line-clamp-2 leading-snug">{p.nombre}</p>
-                <p className="text-xs text-[#5B6B7E] mb-1.5">{p.categoria}</p>
+                <p className="text-sm font-medium text-[#111827] line-clamp-2 leading-snug">{p.nombre}</p>
+                <p className="text-xs text-[#4B5563] mb-1.5">{p.categoria}</p>
                 <p className="text-base font-bold" style={{ color: PRIMARY }}>{euros((p.precioVentaSinIVA || 0) * (1 + (p.porcentajeIVA || 0) / 100))}</p>
               </Tarjeta>
             ))}
-            {disponibles.length === 0 && <p className="text-sm text-[#5B6B7E] col-span-full py-6 text-center">Sin resultados.</p>}
+            {disponibles.length === 0 && <p className="text-sm text-[#4B5563] col-span-full py-6 text-center">Sin resultados.</p>}
           </div>
         </div>
 
         <Tarjeta className="p-5 self-start">
           <div className="flex items-center gap-2 mb-4">
             <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: `${PRIMARY}15`, color: PRIMARY }}><Receipt size={15} /></div>
-            <p className="font-semibold text-[#1C3550]">Ticket</p>
+            <p className="font-semibold text-[#111827]">Ticket</p>
           </div>
           <div className="space-y-2.5 mb-4 max-h-64 overflow-y-auto">
             {lineas.map((l) => (
-              <div key={l.producto.id} className="flex items-center justify-between text-sm gap-2 pb-2.5 border-b border-[#16324D] last:border-0 last:pb-0">
+              <div key={l.producto.id} className="flex items-center justify-between text-sm gap-2 pb-2.5 border-b border-[#F0F1F3] last:border-0 last:pb-0">
                 <div className="flex-1 min-w-0">
-                  <p className="truncate text-[#1C3550] font-medium">{l.producto.nombre}</p>
-                  <p className="text-xs text-[#5B6B7E]">{euros(l.subtotal)}</p>
+                  <p className="truncate text-[#111827] font-medium">{l.producto.nombre}</p>
+                  <p className="text-xs text-[#4B5563]">{euros(l.subtotal)}</p>
                 </div>
-                <div className="flex items-center gap-0.5 bg-[#EDF2F8] rounded-lg p-0.5">
+                <div className="flex items-center gap-0.5 bg-[#F3F4F6] rounded-lg p-0.5">
                   <button onClick={() => cambiarCantidad(l.producto.id, -1)} className="p-1 rounded-md hover:bg-white transition-colors"><Minus size={13} /></button>
-                  <span className="w-5 text-center text-[#1C3550] font-medium text-xs">{l.cantidad}</span>
+                  <span className="w-5 text-center text-[#111827] font-medium text-xs">{l.cantidad}</span>
                   <button onClick={() => cambiarCantidad(l.producto.id, 1)} className="p-1 rounded-md hover:bg-white transition-colors"><Plus size={13} /></button>
                 </div>
-                <button onClick={() => quitar(l.producto.id)} className="p-1 rounded-md hover:bg-[#E2685C29] text-[#5B6B7E] hover:text-[#E2685C] transition-colors"><Trash size={13} /></button>
+                <button onClick={() => quitar(l.producto.id)} className="p-1 rounded-md hover:bg-[#E2685C29] text-[#4B5563] hover:text-[#E2685C] transition-colors"><Trash size={13} /></button>
               </div>
             ))}
-            {lineas.length === 0 && <p className="text-sm text-[#5B6B7E]">Añade productos al ticket.</p>}
+            {lineas.length === 0 && <p className="text-sm text-[#4B5563]">Añade productos al ticket.</p>}
           </div>
 
           <Field label="Empleado">
@@ -1714,10 +1696,10 @@ function TPV({ productos, empleados, siguienteTicket }) {
             </select>
           </Field>
 
-          <div className="rounded-xl p-3.5 mt-3 space-y-1" style={{ background: "#16324D" }}>
-            <div className="flex justify-between text-xs text-[#5B6B7E]"><span>Base imponible</span><span>{euros(baseImponibleTotal)}</span></div>
-            <div className="flex justify-between text-xs text-[#5B6B7E]"><span>IVA</span><span>{euros(cuotaIVATotal)}</span></div>
-            <div className="flex justify-between text-xl font-bold pt-1.5 mt-1 border-t border-[#E1E8F0]" style={{ color: PRIMARY, fontFamily: "'Playfair Display', serif" }}><span>Total</span><span>{euros(total)}</span></div>
+          <div className="rounded-xl p-3.5 mt-3 space-y-1" style={{ background: "#F0F1F3" }}>
+            <div className="flex justify-between text-xs text-[#4B5563]"><span>Base imponible</span><span>{euros(baseImponibleTotal)}</span></div>
+            <div className="flex justify-between text-xs text-[#4B5563]"><span>IVA</span><span>{euros(cuotaIVATotal)}</span></div>
+            <div className="flex justify-between text-xl font-bold pt-1.5 mt-1 border-t border-[#E5E7EB]" style={{ color: PRIMARY, fontFamily: "'Playfair Display', serif" }}><span>Total</span><span>{euros(total)}</span></div>
           </div>
 
           <div className="mt-4">
@@ -1747,35 +1729,35 @@ function HistorialVentas({ ventas, userRole }) {
       <Tarjeta className="overflow-hidden">
         <table className="w-full text-sm">
           <thead className="text-left">
-            <tr className="border-b border-[#E1E8F0]">
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#5B6B7E]">Ticket</th>
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#5B6B7E]">Fecha</th>
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#5B6B7E]">Empleado</th>
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#5B6B7E]">Pago</th>
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#5B6B7E]">Base</th>
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#5B6B7E]">IVA</th>
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#5B6B7E]">Total</th>
+            <tr className="border-b border-[#E5E7EB]">
+              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Ticket</th>
+              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Fecha</th>
+              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Empleado</th>
+              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Pago</th>
+              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Base</th>
+              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">IVA</th>
+              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Total</th>
             </tr>
           </thead>
           <tbody>
             {ventas.datos.map((v) => (
-              <tr key={v.id} className="border-b border-[#16324D] last:border-0 hover:bg-[#EDF2F8] cursor-pointer transition-colors" onClick={() => setAbierta(v)}>
+              <tr key={v.id} className="border-b border-[#F0F1F3] last:border-0 hover:bg-[#F3F4F6] cursor-pointer transition-colors" onClick={() => setAbierta(v)}>
                 <td className="px-5 py-3">
                   <div className="flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: `${GOLD}22`, color: "#8A6A2E" }}><Receipt size={14} /></div>
-                    <span className="text-[#1C3550] font-medium">{String(v.numeroTicket).startsWith("T") ? v.numeroTicket : "#" + v.numeroTicket}</span>
+                    <span className="text-[#111827] font-medium">{String(v.numeroTicket).startsWith("T") ? v.numeroTicket : "#" + v.numeroTicket}</span>
                     {v.factura && <Badge tone="verde">{v.factura.numero}</Badge>}
                   </div>
                 </td>
-                <td className="px-5 py-3 text-[#5B6B7E]">{fechaCorta(v.creadoEn)} · {horaCorta(v.creadoEn)}</td>
-                <td className="px-5 py-3 text-[#1C3550]">{v.empleadoNombre}</td>
+                <td className="px-5 py-3 text-[#4B5563]">{fechaCorta(v.creadoEn)} · {horaCorta(v.creadoEn)}</td>
+                <td className="px-5 py-3 text-[#111827]">{v.empleadoNombre}</td>
                 <td className="px-5 py-3"><Badge>{v.metodoPago}</Badge></td>
-                <td className="px-5 py-3 text-[#5B6B7E]">{euros(v.baseImponibleTotal)}</td>
-                <td className="px-5 py-3 text-[#5B6B7E]">{euros(v.cuotaIVATotal)}</td>
+                <td className="px-5 py-3 text-[#4B5563]">{euros(v.baseImponibleTotal)}</td>
+                <td className="px-5 py-3 text-[#4B5563]">{euros(v.cuotaIVATotal)}</td>
                 <td className="px-5 py-3 font-semibold" style={{ color: PRIMARY }}>{euros(v.total)}</td>
               </tr>
             ))}
-            {ventas.datos.length === 0 && <tr><td colSpan={7} className="px-5 py-8 text-center text-[#5B6B7E]">Sin ventas registradas todavía.</td></tr>}
+            {ventas.datos.length === 0 && <tr><td colSpan={7} className="px-5 py-8 text-center text-[#4B5563]">Sin ventas registradas todavía.</td></tr>}
           </tbody>
         </table>
       </Tarjeta>
@@ -1783,18 +1765,18 @@ function HistorialVentas({ ventas, userRole }) {
       <Modal open={!!abierta} onClose={() => setAbierta(null)} title={abierta ? `Ticket ${abierta.numeroTicket}` : ""}>
         {abierta && (
           <div className="text-sm">
-            <p className="text-[#5B6B7E] mb-3">{fechaCorta(abierta.creadoEn)} · {horaCorta(abierta.creadoEn)} · {abierta.empleadoNombre} · {abierta.metodoPago}</p>
+            <p className="text-[#4B5563] mb-3">{fechaCorta(abierta.creadoEn)} · {horaCorta(abierta.creadoEn)} · {abierta.empleadoNombre} · {abierta.metodoPago}</p>
             <div className="space-y-1.5 mb-3">
               {abierta.items?.map((it, i) => (
                 <div key={i} className="flex justify-between">
-                  <span className="text-[#1C3550]">{it.cantidad}× {it.nombre}</span>
-                  <span className="text-[#5B6B7E]">{euros(it.subtotal)}</span>
+                  <span className="text-[#111827]">{it.cantidad}× {it.nombre}</span>
+                  <span className="text-[#4B5563]">{euros(it.subtotal)}</span>
                 </div>
               ))}
             </div>
-            <div className="border-t border-[#E1E8F0] pt-2 space-y-1">
-              <div className="flex justify-between text-[#5B6B7E]"><span>Base imponible</span><span>{euros(abierta.baseImponibleTotal)}</span></div>
-              <div className="flex justify-between text-[#5B6B7E]"><span>IVA</span><span>{euros(abierta.cuotaIVATotal)}</span></div>
+            <div className="border-t border-[#E5E7EB] pt-2 space-y-1">
+              <div className="flex justify-between text-[#4B5563]"><span>Base imponible</span><span>{euros(abierta.baseImponibleTotal)}</span></div>
+              <div className="flex justify-between text-[#4B5563]"><span>IVA</span><span>{euros(abierta.cuotaIVATotal)}</span></div>
               <div className="flex justify-between font-semibold" style={{ color: PRIMARY }}><span>Total</span><span>{euros(abierta.total)}</span></div>
             </div>
             {abierta.factura && <p className="text-xs text-[#2E7D4F] mt-3">Facturado a {abierta.factura.cliente?.nombre} ({abierta.factura.cliente?.nif}) · factura {abierta.factura.numero}</p>}
@@ -1899,9 +1881,9 @@ function PedidosWeb() {
       </div>
 
       {pedidos.cargando ? (
-        <Tarjeta className="p-8 text-center text-[#5B6B7E]">Cargando pedidos…</Tarjeta>
+        <Tarjeta className="p-8 text-center text-[#4B5563]">Cargando pedidos…</Tarjeta>
       ) : lista.length === 0 ? (
-        <Tarjeta className="p-8 text-center text-[#5B6B7E]">No hay pedidos en esta lista.</Tarjeta>
+        <Tarjeta className="p-8 text-center text-[#4B5563]">No hay pedidos en esta lista.</Tarjeta>
       ) : (
         <div className="space-y-3">
           {lista.map((p) => {
@@ -1911,12 +1893,12 @@ function PedidosWeb() {
               <Tarjeta key={p.id} onClick={() => setAbierto(p.id)} className="p-5">
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
                   <div className="min-w-[150px]">
-                    <div className="font-semibold text-[#1C3550]">#{p.numero}</div>
-                    <div className="text-xs text-[#5B6B7E] mt-1">{fechaCorta(p.creadoEn)} · {horaCorta(p.creadoEn)}</div>
+                    <div className="font-semibold text-[#111827]">#{p.numero}</div>
+                    <div className="text-xs text-[#4B5563] mt-1">{fechaCorta(p.creadoEn)} · {horaCorta(p.creadoEn)}</div>
                   </div>
                   <div className="flex-1 min-w-[180px]">
-                    <div className="text-[#1C3550] font-medium">{p.cliente?.nombre}</div>
-                    <div className="text-xs text-[#5B6B7E] mt-1">
+                    <div className="text-[#111827] font-medium">{p.cliente?.nombre}</div>
+                    <div className="text-xs text-[#4B5563] mt-1">
                       {(p.lineas || []).reduce((s, l) => s + l.cantidad, 0)} artículo(s) · {p.entrega === "recogida" ? "Recogida en club" : `Envío a ${p.cliente?.ciudad || ""}`}
                     </div>
                   </div>
@@ -1945,51 +1927,51 @@ function PedidosWeb() {
 
             <div className="grid md:grid-cols-2 gap-6 mb-6">
               <div>
-                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6B7E] mb-2">Cliente</h3>
-                <p className="text-[#1C3550] font-medium">{ped.cliente?.nombre}</p>
-                <p className="text-[#5B6B7E] mt-1">{ped.cliente?.email}</p>
-                <p className="text-[#5B6B7E]">{ped.cliente?.telefono}</p>
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#4B5563] mb-2">Cliente</h3>
+                <p className="text-[#111827] font-medium">{ped.cliente?.nombre}</p>
+                <p className="text-[#4B5563] mt-1">{ped.cliente?.email}</p>
+                <p className="text-[#4B5563]">{ped.cliente?.telefono}</p>
                 {ped.cliente?.notas && <p className="mt-3 p-3 rounded-xl bg-[#FBF3E1] text-[#7A5A1C]"><b>Notas:</b> {ped.cliente.notas}</p>}
               </div>
               <div>
-                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6B7E] mb-2">Entrega</h3>
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#4B5563] mb-2">Entrega</h3>
                 {ped.entrega === "recogida" ? (
-                  <p className="text-[#1C3550]">Recoge en Golf Ciudad Real</p>
+                  <p className="text-[#111827]">Recoge en Golf Ciudad Real</p>
                 ) : (
-                  <p className="text-[#1C3550] leading-relaxed">{ped.cliente?.direccion}<br />{ped.cliente?.cp} {ped.cliente?.ciudad}<br />{ped.cliente?.provincia}</p>
+                  <p className="text-[#111827] leading-relaxed">{ped.cliente?.direccion}<br />{ped.cliente?.cp} {ped.cliente?.ciudad}<br />{ped.cliente?.provincia}</p>
                 )}
-                <p className="text-[#5B6B7E] mt-2">Plazo prometido: {ped.plazo}</p>
-                {ped.transportista && <p className="text-[#5B6B7E] mt-1">Transporte: <b className="text-[#1C3550]">{ped.transportista}</b></p>}
-                {ped.seguimiento && <p className="text-[#5B6B7E] mt-1">Seguimiento: <b className="text-[#1C3550]">{ped.seguimiento}</b></p>}
+                <p className="text-[#4B5563] mt-2">Plazo prometido: {ped.plazo}</p>
+                {ped.transportista && <p className="text-[#4B5563] mt-1">Transporte: <b className="text-[#111827]">{ped.transportista}</b></p>}
+                {ped.seguimiento && <p className="text-[#4B5563] mt-1">Seguimiento: <b className="text-[#111827]">{ped.seguimiento}</b></p>}
               </div>
             </div>
 
-            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6B7E] mb-2">Artículos</h3>
-            <div className="rounded-xl border border-[#E1E8F0] divide-y divide-[#E1E8F0] mb-4">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#4B5563] mb-2">Artículos</h3>
+            <div className="rounded-xl border border-[#E5E7EB] divide-y divide-[#E5E7EB] mb-4">
               {(ped.lineas || []).map((l, i) => (
                 <div key={i} className="flex items-center justify-between gap-3 px-4 py-3">
                   <div>
-                    <span className="text-[#1C3550] font-medium">{l.cantidad} × {l.nombre}</span>
-                    {l.talla && <span className="text-[#5B6B7E]"> · {l.talla}</span>}
+                    <span className="text-[#111827] font-medium">{l.cantidad} × {l.nombre}</span>
+                    {l.talla && <span className="text-[#4B5563]"> · {l.talla}</span>}
                     <div className="mt-1">{l.enStock ? <Badge tone="verde">En stock</Badge> : <Badge tone="rojo">Pedir al proveedor</Badge>}</div>
                   </div>
-                  <span className="text-[#1C3550] whitespace-nowrap">{euros(l.total)}</span>
+                  <span className="text-[#111827] whitespace-nowrap">{euros(l.total)}</span>
                 </div>
               ))}
-              <div className="flex justify-between px-4 py-3 text-[#5B6B7E]"><span>Envío</span><span>{ped.envio ? euros(ped.envio) : "Gratis"}</span></div>
+              <div className="flex justify-between px-4 py-3 text-[#4B5563]"><span>Envío</span><span>{ped.envio ? euros(ped.envio) : "Gratis"}</span></div>
               <div className="flex justify-between px-4 py-3 font-semibold text-base" style={{ color: PRIMARY }}><span>Total pagado</span><span>{euros(ped.total)}</span></div>
             </div>
 
             {ped.margen && (
-              <p className="text-[#5B6B7E] mb-6">
-                Coste de los artículos: <b className="text-[#1C3550]">{euros(ped.margen.costeNeto)}</b> · Margen (sin IVA ni envío): <b className="text-[#1C3550]">{euros(baseSinIVA(ped) - ped.margen.costeNeto)}</b>
+              <p className="text-[#4B5563] mb-6">
+                Coste de los artículos: <b className="text-[#111827]">{euros(ped.margen.costeNeto)}</b> · Margen (sin IVA ni envío): <b className="text-[#111827]">{euros(baseSinIVA(ped) - ped.margen.costeNeto)}</b>
                 {ped.margen.lineasSinCoste > 0 && ` · ${ped.margen.lineasSinCoste} artículo(s) sin coste registrado`}
               </p>
             )}
 
             {ped.estado === "pagado" && (
-              <div className="border-t border-[#E1E8F0] pt-5">
-                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6B7E] mb-3">Cambiar estado</h3>
+              <div className="border-t border-[#E5E7EB] pt-5">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#4B5563] mb-3">Cambiar estado</h3>
                 {ped.entrega !== "recogida" && ped.estadoEnvio !== "enviado" && ped.estadoEnvio !== "entregado" && (
                   <div className="grid sm:grid-cols-2 gap-x-4">
                     <Field label="Empresa de transporte *">
@@ -2083,21 +2065,21 @@ function Ofertas({ ofertas, productos }) {
             <div className="h-[3px]" style={{ background: o.activa ? PRIMARY : "#2A4560" }} />
             <div className="p-6">
               <div className="flex items-start justify-between gap-2 mb-1">
-                <p className="font-semibold text-[#1C3550]">{nombreProducto(o.productoId)}</p>
+                <p className="font-semibold text-[#111827]">{nombreProducto(o.productoId)}</p>
                 <Badge tone={o.activa ? "verde" : "neutral"}>{o.activa ? "Activa" : "Inactiva"}</Badge>
               </div>
               <p className="text-2xl font-bold mt-2" style={{ color: PRIMARY, fontFamily: "'Playfair Display', serif" }}>
                 {o.tipoDescuento === "porcentaje" ? `-${o.valor}%` : `-${euros(o.valor)}`}
               </p>
-              <p className="text-xs text-[#5B6B7E] mt-2 mb-4">{o.fechaInicio || "—"} → {o.fechaFin || "—"}</p>
-              <div className="flex items-center gap-1.5 pt-3 border-t border-[#16324D]">
-                <button onClick={() => setModal(o)} className="p-1.5 text-[#5B6B7E] hover:text-[#1C3550] rounded-lg hover:bg-[#EDF2F8] transition-colors"><Pencil size={15} /></button>
-                <button onClick={() => confirm("¿Eliminar esta oferta?") && borrarDoc("proshop_ofertas", o.id)} className="p-1.5 text-[#5B6B7E] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
+              <p className="text-xs text-[#4B5563] mt-2 mb-4">{o.fechaInicio || "—"} → {o.fechaFin || "—"}</p>
+              <div className="flex items-center gap-1.5 pt-3 border-t border-[#F0F1F3]">
+                <button onClick={() => setModal(o)} className="p-1.5 text-[#4B5563] hover:text-[#111827] rounded-lg hover:bg-[#F3F4F6] transition-colors"><Pencil size={15} /></button>
+                <button onClick={() => confirm("¿Eliminar esta oferta?") && borrarDoc("proshop_ofertas", o.id)} className="p-1.5 text-[#4B5563] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
               </div>
             </div>
           </Tarjeta>
         ))}
-        {ofertas.datos.length === 0 && <p className="text-sm text-[#5B6B7E] col-span-full py-6 text-center">No hay ofertas creadas todavía.</p>}
+        {ofertas.datos.length === 0 && <p className="text-sm text-[#4B5563] col-span-full py-6 text-center">No hay ofertas creadas todavía.</p>}
       </div>
       <ModalOferta open={!!modal} onClose={() => setModal(null)} oferta={modal?.id ? modal : null} productos={productos.datos} />
     </div>
@@ -2182,10 +2164,10 @@ function ModalAcceso({ open, onClose, empleado }) {
     <Modal open={open} onClose={onClose} title={yaTieneAcceso ? "Acceso de " + empleado.nombre : "Crear acceso para " + empleado?.nombre}>
       {yaTieneAcceso ? (
         <div>
-          <p className="text-sm text-[#1C3550] mb-1">Este empleado ya puede entrar a Proshop con:</p>
-          <p className="text-sm font-medium text-[#1C3550] mb-4 flex items-center gap-1.5"><Mail size={14} /> {empleado.email}</p>
+          <p className="text-sm text-[#111827] mb-1">Este empleado ya puede entrar a Proshop con:</p>
+          <p className="text-sm font-medium text-[#111827] mb-4 flex items-center gap-1.5"><Mail size={14} /> {empleado.email}</p>
           {hecho ? (
-            <p className="text-sm text-[#2E6DA4] bg-[#EDF2F8] rounded-lg px-3 py-2.5 mb-2">Le hemos enviado un email para restablecer su contraseña.</p>
+            <p className="text-sm text-[#2563EB] bg-[#F3F4F6] rounded-lg px-3 py-2.5 mb-2">Le hemos enviado un email para restablecer su contraseña.</p>
           ) : (
             <BotonSecundario icon={Mail} onClick={enviarReset}>{cargando ? "Enviando…" : "Enviarle enlace para restablecer contraseña"}</BotonSecundario>
           )}
@@ -2227,16 +2209,16 @@ function Equipo({ empleados }) {
             <div className="flex items-center gap-3.5 mb-4">
               <Avatar nombre={e.nombre} />
               <div className="min-w-0">
-                <p className="font-semibold text-[#1C3550] truncate">{e.nombre}</p>
-                <p className="text-xs text-[#5B6B7E] truncate">{e.rol}</p>
+                <p className="font-semibold text-[#111827] truncate">{e.nombre}</p>
+                <p className="text-xs text-[#4B5563] truncate">{e.rol}</p>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 flex-wrap pt-3 border-t border-[#16324D]">
+            <div className="flex items-center gap-1.5 flex-wrap pt-3 border-t border-[#F0F1F3]">
               <Badge tone={e.pin ? "verde" : "neutral"}>{e.pin ? "PIN configurado" : "Sin PIN"}</Badge>
               <Badge tone={e.email ? "verde" : "ambar"}>{e.email ? "Con acceso" : "Sin acceso"}</Badge>
-              <button onClick={() => setModalAcceso(e)} title="Gestionar acceso" className="p-1.5 text-[#5B6B7E] hover:text-[#1C3550] rounded-lg hover:bg-[#EDF2F8] transition-colors ml-auto"><Mail size={15} /></button>
-              <button onClick={() => setModal(e)} title="Editar" className="p-1.5 text-[#5B6B7E] hover:text-[#1C3550] rounded-lg hover:bg-[#EDF2F8] transition-colors"><Pencil size={15} /></button>
-              <button onClick={() => confirm(`¿Eliminar a "${e.nombre}" del equipo? Sus ventas y fichajes anteriores se conservan.`) && borrarDoc("proshop_empleados", e.id)} title="Eliminar" className="p-1.5 text-[#5B6B7E] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
+              <button onClick={() => setModalAcceso(e)} title="Gestionar acceso" className="p-1.5 text-[#4B5563] hover:text-[#111827] rounded-lg hover:bg-[#F3F4F6] transition-colors ml-auto"><Mail size={15} /></button>
+              <button onClick={() => setModal(e)} title="Editar" className="p-1.5 text-[#4B5563] hover:text-[#111827] rounded-lg hover:bg-[#F3F4F6] transition-colors"><Pencil size={15} /></button>
+              <button onClick={() => confirm(`¿Eliminar a "${e.nombre}" del equipo? Sus ventas y fichajes anteriores se conservan.`) && borrarDoc("proshop_empleados", e.id)} title="Eliminar" className="p-1.5 text-[#4B5563] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
             </div>
           </Tarjeta>
         ))}
@@ -2304,19 +2286,19 @@ function AjustesProshopView({ ventas, caja }) {
           <AlertOctagon size={19} color="#E2685C" />
           <p className="font-bold" style={{ color: "#E2685C" }}>Borrar datos de prueba</p>
         </div>
-        <p className="text-sm text-[#5B6B7E] mb-4">
+        <p className="text-sm text-[#4B5563] mb-4">
           Vacía ventas y/o cajas diarias ficticias para empezar a registrar datos reales.
           No afecta a productos, ofertas ni empleados.
         </p>
         <div className="space-y-2 mb-4">
           {Object.entries(etiquetas).map(([clave, label]) => (
-            <label key={clave} className="flex items-center gap-2.5 text-sm text-[#1C3550]">
+            <label key={clave} className="flex items-center gap-2.5 text-sm text-[#111827]">
               <input
                 type="checkbox"
                 checked={seleccion[clave]}
                 onChange={(e) => setSeleccion({ ...seleccion, [clave]: e.target.checked })}
               />
-              {label} <span className="text-[#5B6B7E]">({conteos[clave]} registros)</span>
+              {label} <span className="text-[#4B5563]">({conteos[clave]} registros)</span>
             </label>
           ))}
         </div>
@@ -2333,7 +2315,7 @@ function AjustesProshopView({ ventas, caja }) {
 
         {confirmando && !hecho && (
           <div className="mt-2 p-4 rounded-xl" style={{ background: "#FFF5F4", border: "1px solid #E2685C33" }}>
-            <p className="text-sm text-[#1C3550] mb-2.5">
+            <p className="text-sm text-[#111827] mb-2.5">
               Esta acción <b>no se puede deshacer</b>. Escribe <code>BORRAR</code> para confirmar.
             </p>
             <input
@@ -2344,7 +2326,7 @@ function AjustesProshopView({ ventas, caja }) {
               style={{ maxWidth: 220, marginBottom: 12 }}
             />
             {borrando && progreso && (
-              <p className="text-xs text-[#5B6B7E] mb-2">
+              <p className="text-xs text-[#4B5563] mb-2">
                 {progreso.seccion} — {progreso.hechos} de {progreso.total} registros borrados
               </p>
             )}
@@ -2359,7 +2341,7 @@ function AjustesProshopView({ ventas, caja }) {
               </button>
               <button
                 onClick={() => { setConfirmando(false); setTextoConfirmacion(""); }}
-                className="px-4 py-2 rounded-xl text-sm font-semibold text-[#5B6B7E] hover:bg-[#EDF2F8]"
+                className="px-4 py-2 rounded-xl text-sm font-semibold text-[#4B5563] hover:bg-[#F3F4F6]"
               >
                 Cancelar
               </button>
@@ -2478,7 +2460,7 @@ function MiAgendaVista({ db, F }) {
 
   const colores = { individual: ["#E3ECFC", "#2A5FD9"], grupo: ["#ECE6F8", "#6B4FBB"], curso: ["#FBEBD8", "#B0651A"], escuela: ["#DDF2E6", "#2E8B57"] };
   const fmt = (iso) => { const d = new Date(iso + "T12:00:00"); return d.toLocaleDateString("es-ES", { day: "numeric", month: "short" }); };
-  const inp = { color: "#1f2a33", background: "#fff", width: "100%", border: "1.5px solid #C7D2DC", borderRadius: 8, padding: "8px 10px", fontSize: 14, boxSizing: "border-box", fontFamily: "inherit" };
+  const inp = { color: "#1f2a33", background: "#fff", width: "100%", border: "1.5px solid #D1D5DB", borderRadius: 8, padding: "8px 10px", fontSize: 14, boxSizing: "border-box", fontFamily: "inherit" };
   const btn = (bg, col) => ({ background: bg, color: col, border: "none", borderRadius: 8, padding: "8px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer" });
 
   return (
@@ -2492,11 +2474,11 @@ function MiAgendaVista({ db, F }) {
         <button style={btn("#2F6B3F", "#fff")} onClick={() => nuevo(hoy >= lunes && hoy <= domingo ? hoy : lunes, "10:00")}>+ Evento</button>
       </div>
       {error && <div style={{ background: "#FBE4E1", color: "#C0392B", padding: 8, borderRadius: 8, fontSize: 13, marginBottom: 10 }}>{error}</div>}
-      <div style={{ overflowX: "auto", border: "1px solid #DCE4EB", borderRadius: 12, background: "#fff", color: "#1f2a33" }}>
+      <div style={{ overflowX: "auto", border: "1px solid #E5E7EB", borderRadius: 12, background: "#fff", color: "#1f2a33" }}>
         <div style={{ minWidth: 720, display: "grid", gridTemplateColumns: "48px repeat(7,1fr)" }}>
-          <div style={{ background: "#F5F8FA", borderBottom: "1px solid #DCE4EB" }} />
+          <div style={{ background: "#F9FAFB", borderBottom: "1px solid #E5E7EB" }} />
           {dias.map((f, i) => (
-            <div key={f} style={{ padding: "6px 4px", textAlign: "center", fontSize: 12, fontWeight: 700, borderBottom: "1px solid #DCE4EB", borderLeft: "1px solid #EEF2F5", background: f === hoy ? "#2F6B3F" : "#F5F8FA", color: f === hoy ? "#fff" : "#222" }}>
+            <div key={f} style={{ padding: "6px 4px", textAlign: "center", fontSize: 12, fontWeight: 700, borderBottom: "1px solid #E5E7EB", borderLeft: "1px solid #EEF2F5", background: f === hoy ? "#2F6B3F" : "#F9FAFB", color: f === hoy ? "#fff" : "#222" }}>
               {MA_DIAS[i]} {new Date(f + "T12:00:00").getDate()}
             </div>
           ))}
@@ -2511,7 +2493,7 @@ function MiAgendaVista({ db, F }) {
             return (
               <div key={f} style={{ position: "relative", height: alto, borderLeft: "1px solid #EEF2F5" }}>
                 {Array.from({ length: (fin0 - ini0) / 30 }, (_, k) => (
-                  <div key={k} onClick={() => nuevo(f, maHora(ini0 + k * 30))} style={{ position: "absolute", top: k * MA_H, height: MA_H, width: "100%", boxSizing: "border-box", cursor: "pointer", borderTop: k % 2 === 0 ? "1px solid #DCE4EB" : "1px dotted #E8EEF3" }} />
+                  <div key={k} onClick={() => nuevo(f, maHora(ini0 + k * 30))} style={{ position: "absolute", top: k * MA_H, height: MA_H, width: "100%", boxSizing: "border-box", cursor: "pointer", borderTop: k % 2 === 0 ? "1px solid #E5E7EB" : "1px dotted #E8EEF3" }} />
                 ))}
                 {evs.map((e) => {
                   const c = car[e.id] || { lane: 0, n: 1 };
@@ -2598,7 +2580,7 @@ function DiarioVista({ db, F, area = "General", ink = "#f3f6f4", soft = "#c9d3cc
     return () => u();
   }, []);
 
-  const inp = { color: "#1f2a33", background: "#fff", border: "1.5px solid #C7D2DC", borderRadius: 8, padding: "8px 10px", fontSize: 14, boxSizing: "border-box", fontFamily: "inherit" };
+  const inp = { color: "#1f2a33", background: "#fff", border: "1.5px solid #D1D5DB", borderRadius: 8, padding: "8px 10px", fontSize: 14, boxSizing: "border-box", fontFamily: "inherit" };
   const btn = (bg, col) => ({ background: bg, color: col, border: "none", borderRadius: 8, padding: "8px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer" });
   const run = async (fn) => { try { setError(""); await fn(); } catch (e) { setError("Error: " + e.message); } };
 
@@ -2732,7 +2714,7 @@ function MisTareasVista({ db, F, ink = "#f3f6f4", soft = "#c9d3cc" }) {
   const hoy = mtHoy();
   const pend = tareas.filter((t) => !t.hecha).sort((a, b) => (a.fechaLimite || "9999").localeCompare(b.fechaLimite || "9999") || (a.creadoEn || 0) - (b.creadoEn || 0));
   const hechas = tareas.filter((t) => t.hecha).sort((a, b) => (b.hechaEn || 0) - (a.hechaEn || 0));
-  const inp = { color: "#1f2a33", background: "#fff", border: "1.5px solid #C7D2DC", borderRadius: 8, padding: "8px 10px", fontSize: 14, boxSizing: "border-box", fontFamily: "inherit" };
+  const inp = { color: "#1f2a33", background: "#fff", border: "1.5px solid #D1D5DB", borderRadius: 8, padding: "8px 10px", fontSize: 14, boxSizing: "border-box", fontFamily: "inherit" };
   const btn = (bg, col) => ({ background: bg, color: col, border: "none", borderRadius: 8, padding: "8px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer" });
   const run = async (fn) => { try { setErr(""); await fn(); } catch (e) { setErr("Error: " + e.message); } };
 
@@ -2929,9 +2911,9 @@ function Inventarios({ productos, categorias, inventarios, programas, userRole, 
 
       {esSuper && (
         <Tarjeta className="p-4 mb-6">
-          <p className="text-sm font-semibold text-[#1C3550] mb-2">Programación</p>
-          <div className="text-sm text-[#5C6C80] space-y-1">
-            <p>🔀 <b>Semanal aleatorio</b>: {semanal.activo === false ? "desactivado" : `cada lunes, ${semanal.cantidad || 20} productos al azar`} · <button className="underline text-[#2E6DA4]" onClick={() => setModalProg(true)}>cambiar</button></p>
+          <p className="text-sm font-semibold text-[#111827] mb-2">Programación</p>
+          <div className="text-sm text-[#4B5563] space-y-1">
+            <p>🔀 <b>Semanal aleatorio</b>: {semanal.activo === false ? "desactivado" : `cada lunes, ${semanal.cantidad || 20} productos al azar`} · <button className="underline text-[#2563EB]" onClick={() => setModalProg(true)}>cambiar</button></p>
             {progs.map((p) => (
               <p key={p.id} className="flex items-center gap-2 flex-wrap">📦 <b>{p.tipo === "familia" ? "Familia " + p.familia : "Completo"}</b> · próximo el {fechaInv(p.fecha)}{p.repetir && p.repetir !== "no" ? " · se repite " + p.repetir : " · una vez"}
                 <button className="text-xs text-[#C64B3F] underline" onClick={async () => { if (confirm("¿Quitar esta programación?")) await borrarDoc(INV_PROG, p.id); }}>quitar</button></p>
@@ -2943,18 +2925,18 @@ function Inventarios({ productos, categorias, inventarios, programas, userRole, 
 
       <div className="flex gap-2 mb-4">
         {[["pendientes", "Pendientes"], ["cerrados", "Hechos"], ["todos", "Todos"]].map(([k, l]) => (
-          <button key={k} onClick={() => setFiltro(k)} className={cx("px-3 py-1.5 rounded-full text-sm", filtro === k ? "bg-[#2E6DA4] text-white" : "bg-[#EDF2F8] text-[#1C3550]")}>{l}</button>
+          <button key={k} onClick={() => setFiltro(k)} className={cx("px-3 py-1.5 rounded-full text-sm", filtro === k ? "bg-[#2563EB] text-white" : "bg-[#F3F4F6] text-[#111827]")}>{l}</button>
         ))}
       </div>
 
       <div className="space-y-3">
-        {visibles.length === 0 && <Tarjeta className="p-6 text-center text-sm text-[#8A98A8]">{filtro === "pendientes" ? "No hay recuentos pendientes. 👍" : "Todavía no hay recuentos."}</Tarjeta>}
+        {visibles.length === 0 && <Tarjeta className="p-6 text-center text-sm text-[#6B7280]">{filtro === "pendientes" ? "No hay recuentos pendientes. 👍" : "Todavía no hay recuentos."}</Tarjeta>}
         {visibles.map((i) => { const r = resumen(i); return (
           <Tarjeta key={i.id} className="p-4 cursor-pointer" onClick={() => setAbierto(i.id)}>
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
-                <p className="font-semibold text-[#1C3550]">{i.tipo === "aleatorio" ? "🔀 " : "📦 "}{i.titulo}</p>
-                <p className="text-xs text-[#5C6C80]">{fechaInv(i.fecha)} · {r.total} productos · {r.contados} contados{i.contadoPor ? " · por " + i.contadoPor : ""}</p>
+                <p className="font-semibold text-[#111827]">{i.tipo === "aleatorio" ? "🔀 " : "📦 "}{i.titulo}</p>
+                <p className="text-xs text-[#4B5563]">{fechaInv(i.fecha)} · {r.total} productos · {r.contados} contados{i.contadoPor ? " · por " + i.contadoPor : ""}</p>
               </div>
               <div className="flex items-center gap-2">
                 {i.estado !== "pendiente" && <span className={cx("text-sm font-semibold", r.dif ? "text-[#C64B3F]" : "text-[#2E7D4F]")}>{r.dif ? `${r.dif} con diferencia (${r.uds > 0 ? "+" : ""}${r.uds} uds · ${eurInv(r.valor)})` : "Todo cuadra"}</span>}
@@ -3021,12 +3003,12 @@ function ModalProgramarInventario({ open, onClose, familias, semanal }) {
   }
   return (
     <Modal open={open} onClose={onClose} title="Programar inventarios">
-      <p className="text-sm font-semibold text-[#1C3550] mb-2">🔀 Recuento semanal aleatorio (cada lunes)</p>
+      <p className="text-sm font-semibold text-[#111827] mb-2">🔀 Recuento semanal aleatorio (cada lunes)</p>
       <label className="flex items-center gap-2 text-sm mb-2"><input type="checkbox" checked={semAct} onChange={(e) => setSemAct(e.target.checked)} /> Activado</label>
       <Field label="Productos al azar cada lunes"><input type="number" min="1" className={inputCls} value={semN} onChange={(e) => setSemN(e.target.value)} /></Field>
       <BotonSecundario onClick={guardarSemanal}>Guardar semanal</BotonSecundario>
-      <hr className="my-5 border-[#E1E8F0]" />
-      <p className="text-sm font-semibold text-[#1C3550] mb-2">📦 Programar por familia o completo</p>
+      <hr className="my-5 border-[#E5E7EB]" />
+      <p className="text-sm font-semibold text-[#111827] mb-2">📦 Programar por familia o completo</p>
       <Field label="Tipo"><select className={inputCls} value={tipo} onChange={(e) => setTipo(e.target.value)}><option value="familia">Por familia</option><option value="completo">Completo</option></select></Field>
       {tipo === "familia" && <Field label="Familia"><select className={inputCls} value={familia} onChange={(e) => setFamilia(e.target.value)}><option value="">Elige…</option>{familias.map((f) => <option key={f}>{f}</option>)}</select></Field>}
       <Field label="Fecha"><input type="date" className={inputCls} value={fecha} onChange={(e) => setFecha(e.target.value)} /></Field>
@@ -3067,13 +3049,13 @@ function RecuentoInventario({ inv, productos, esSuper, currentUser, onVolver }) 
     const esc = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
     const filas = Object.entries(porFam).sort().map(([f, l]) => `<tr class="fam"><td colspan="4">${esc(f)}</td></tr>` + l.map((x) => `<tr><td>${esc(x.nombre)}</td><td>${esc(x.codigo)}</td><td class="n">${x.stockSistema}</td><td class="c">${x.contado ?? ""}</td></tr>`).join("")).join("");
     const w = window.open("", "_blank"); if (!w) { alert("Permite las ventanas emergentes para imprimir."); return; }
-    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(inv.titulo)}</title><style>body{font-family:Arial,sans-serif;font-size:12px;padding:20px;color:#1C3550}h1{font-size:18px;margin:0 0 4px}p{margin:0 0 12px;color:#5C6C80}table{width:100%;border-collapse:collapse}th{background:#1C3550;color:#fff;text-align:left;padding:6px}td{padding:6px;border-bottom:1px solid #ddd}.n{text-align:right}.c{width:80px;border:1px solid #999}.fam td{background:#EDF2F8;font-weight:bold}button{position:fixed;top:10px;right:10px}@media print{button{display:none}}</style></head><body><button onclick="print()">Imprimir</button><h1>${esc(inv.titulo)}</h1><p>Golf Ciudad Real · Proshop · ${fechaInv(inv.fecha)} · ${items.length} productos</p><table><thead><tr><th>Producto</th><th>Código</th><th class="n">Sistema</th><th>Contado</th></tr></thead><tbody>${filas}</tbody></table></body></html>`);
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(inv.titulo)}</title><style>body{font-family:Arial,sans-serif;font-size:12px;padding:20px;color:#111827}h1{font-size:18px;margin:0 0 4px}p{margin:0 0 12px;color:#4B5563}table{width:100%;border-collapse:collapse}th{background:#111827;color:#fff;text-align:left;padding:6px}td{padding:6px;border-bottom:1px solid #ddd}.n{text-align:right}.c{width:80px;border:1px solid #999}.fam td{background:#F3F4F6;font-weight:bold}button{position:fixed;top:10px;right:10px}@media print{button{display:none}}</style></head><body><button onclick="print()">Imprimir</button><h1>${esc(inv.titulo)}</h1><p>Golf Ciudad Real · Proshop · ${fechaInv(inv.fecha)} · ${items.length} productos</p><table><thead><tr><th>Producto</th><th>Código</th><th class="n">Sistema</th><th>Contado</th></tr></thead><tbody>${filas}</tbody></table></body></html>`);
     w.document.close();
   }
 
   return (
     <div>
-      <button onClick={onVolver} className="text-sm text-[#2E6DA4] mb-3">← Volver a inventarios</button>
+      <button onClick={onVolver} className="text-sm text-[#2563EB] mb-3">← Volver a inventarios</button>
       <Cabecera titulo={inv.titulo} subtitulo={`${fechaInv(inv.fecha)} · ${items.length} productos · ${contados} contados${inv.contadoPor ? " · contado por " + inv.contadoPor : ""}`}>
         <div className="flex gap-2 flex-wrap">
           <BotonSecundario onClick={hoja}>🖨 Hoja de recuento</BotonSecundario>
@@ -3086,30 +3068,30 @@ function RecuentoInventario({ inv, productos, esSuper, currentUser, onVolver }) 
       </Cabecera>
       {inv.estado !== "pendiente" && (
         <Tarjeta className="p-4 mb-4">
-          <p className="text-sm text-[#1C3550]">{dif.length ? <>⚠️ <b>{dif.length}</b> productos con diferencia · {dif.reduce((s, x) => s + x.contado - x.stockSistema, 0)} uds · {eurInv(dif.reduce((s, x) => s + (x.contado - x.stockSistema) * x.precio, 0))} (precio venta sin IVA)</> : "✅ Todo cuadra con el sistema."}</p>
+          <p className="text-sm text-[#111827]">{dif.length ? <>⚠️ <b>{dif.length}</b> productos con diferencia · {dif.reduce((s, x) => s + x.contado - x.stockSistema, 0)} uds · {eurInv(dif.reduce((s, x) => s + (x.contado - x.stockSistema) * x.precio, 0))} (precio venta sin IVA)</> : "✅ Todo cuadra con el sistema."}</p>
           {inv.estado === "ajustado" && <p className="text-xs text-[#2E7D4F] mt-1">Stock ya ajustado.</p>}
-          {inv.estado === "cerrado" && !esSuper && <p className="text-xs text-[#5C6C80] mt-1">Pendiente de que José revise y ajuste el stock.</p>}
+          {inv.estado === "cerrado" && !esSuper && <p className="text-xs text-[#4B5563] mt-1">Pendiente de que José revise y ajuste el stock.</p>}
         </Tarjeta>
       )}
       {editable && <input className={inputCls + " mb-4"} placeholder="Buscar por nombre o escanear código de barras…" value={buscar} onChange={(e) => setBuscar(e.target.value)} autoFocus />}
       {Object.entries(porFam).sort().map(([f, l]) => (
         <div key={f} className="mb-5">
-          <p className="text-xs uppercase tracking-wide text-[#5C6C80] mb-2">{f} · {l.length}</p>
+          <p className="text-xs uppercase tracking-wide text-[#4B5563] mb-2">{f} · {l.length}</p>
           <div className="space-y-2">
             {l.map((x) => { const d = x.contado != null ? x.contado - x.stockSistema : null; return (
               <Tarjeta key={x.id} className="p-3">
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-[#1C3550] truncate">{x.nombre}</p>
-                    <p className="text-xs text-[#8A98A8]">{x.codigo || "sin código"}{(esSuper || !editable) ? ` · sistema: ${x.stockSistema}` : ""}</p>
+                    <p className="text-sm font-medium text-[#111827] truncate">{x.nombre}</p>
+                    <p className="text-xs text-[#6B7280]">{x.codigo || "sin código"}{(esSuper || !editable) ? ` · sistema: ${x.stockSistema}` : ""}</p>
                   </div>
                   <div className="flex items-center gap-2">
                     {d != null && !editable && <span className={cx("text-sm font-semibold", d === 0 ? "text-[#2E7D4F]" : "text-[#C64B3F]")}>{d === 0 ? "✓" : (d > 0 ? "+" : "") + d}</span>}
                     {editable ? (<>
-                      <button className="w-9 h-9 rounded-lg bg-[#EDF2F8]" onClick={() => poner(x.id, Math.max(0, (x.contado ?? 0) - 1))}>−</button>
-                      <input type="number" min="0" inputMode="numeric" className="w-20 text-center border border-[#E1E8F0] rounded-lg py-2" value={x.contado ?? ""} placeholder="—" onChange={(e) => poner(x.id, e.target.value)} />
-                      <button className="w-9 h-9 rounded-lg bg-[#EDF2F8]" onClick={() => poner(x.id, (x.contado ?? 0) + 1)}>+</button>
-                    </>) : <span className="text-sm text-[#1C3550]">contado: <b>{x.contado ?? "—"}</b></span>}
+                      <button className="w-9 h-9 rounded-lg bg-[#F3F4F6]" onClick={() => poner(x.id, Math.max(0, (x.contado ?? 0) - 1))}>−</button>
+                      <input type="number" min="0" inputMode="numeric" className="w-20 text-center border border-[#E5E7EB] rounded-lg py-2" value={x.contado ?? ""} placeholder="—" onChange={(e) => poner(x.id, e.target.value)} />
+                      <button className="w-9 h-9 rounded-lg bg-[#F3F4F6]" onClick={() => poner(x.id, (x.contado ?? 0) + 1)}>+</button>
+                    </>) : <span className="text-sm text-[#111827]">contado: <b>{x.contado ?? "—"}</b></span>}
                   </div>
                 </div>
               </Tarjeta>
