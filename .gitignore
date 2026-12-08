@@ -68,3 +68,8 @@ node_modules/
 # dataconnect generated files
 .dataconnect
 service-account.json 
+
+# Datos de socios/clientes: NUNCA subirlos al repositorio
+socios*.json
+clientes*.json
+*.socios.json

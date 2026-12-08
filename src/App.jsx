@@ -3,7 +3,7 @@ import { initializeApp, deleteApp } from "firebase/app";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
 import {
   getFirestore, collection, doc, setDoc, getDoc, addDoc, deleteDoc, updateDoc,
-  onSnapshot, serverTimestamp, query, orderBy, Timestamp, runTransaction, increment,
+  onSnapshot, serverTimestamp, query, orderBy, Timestamp, runTransaction, increment, writeBatch,
 } from "firebase/firestore";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
@@ -16,7 +16,7 @@ import { BookOpen,
   Minus, Trash, Receipt, AlertTriangle,
   GraduationCap, Wrench, Wallet, Home, Banknote, Lock, Unlock,
   Mail, UserPlus, Shield, Loader2, Settings2, AlertOctagon, ClipboardCheck,
-  Globe, ImagePlus, Star,
+  Globe, ImagePlus, Star, Contact, Upload, Download, Search,
 } from "lucide-react";
 
 // ─── Firebase Config ───────────────────────────────────────────────
@@ -541,6 +541,7 @@ const NAV_GROUPS = [
     { id: "ventas", label: "Ventas (TPV)", Icon: ShoppingCart },
     { id: "caja", label: "Caja diaria", Icon: Banknote },
     { id: "historial", label: "Historial de ventas", Icon: Receipt },
+    { id: "clientes", label: "Clientes", Icon: Contact },
     { id: "fichajes", label: "Fichajes", Icon: Clock },
   ]},
   { label: "Tienda online", items: [
@@ -1516,7 +1517,7 @@ function textoTicket(v, f) {
 }
 
 // Botonera de documentos de una venta (ticket, enviar, convertir a factura)
-function AccionesDocumento({ venta, fiscal }) {
+function AccionesDocumento({ venta, fiscal, emailCliente }) {
   const [modalFac, setModalFac] = useState(false);
   if (!venta) return null;
   const enviar = async () => {
@@ -1524,10 +1525,14 @@ function AccionesDocumento({ venta, fiscal }) {
     if (navigator.share) { try { await navigator.share({ title: "Ticket " + venta.numeroTicket, text: txt }); return; } catch { /* cancelado */ } }
     window.location.href = "mailto:?subject=" + encodeURIComponent("Ticket " + venta.numeroTicket + " · " + fiscal.nombreComercial) + "&body=" + encodeURIComponent(txt);
   };
+  const enviarEmailCliente = () => {
+    window.location.href = "mailto:" + encodeURIComponent(emailCliente) + "?subject=" + encodeURIComponent("Ticket " + venta.numeroTicket + " · " + fiscal.nombreComercial) + "&body=" + encodeURIComponent(textoTicket(venta, fiscal));
+  };
   return (
     <div className="flex flex-wrap gap-2 mt-4">
       <BotonSecundario onClick={() => abrirDocumento(htmlTicket(venta, fiscal))} icon={Receipt}>Ticket</BotonSecundario>
       <BotonSecundario onClick={enviar} icon={Mail}>Enviar</BotonSecundario>
+      {emailCliente && <BotonSecundario onClick={enviarEmailCliente} icon={Mail}>Enviar ticket por email</BotonSecundario>}
       {venta.factura
         ? <BotonPrimario onClick={() => abrirDocumento(htmlFactura(venta, fiscal))} icon={Receipt}>Factura {venta.factura.numero}</BotonPrimario>
         : <BotonPrimario onClick={() => setModalFac(true)} icon={Receipt}>Convertir en factura</BotonPrimario>}
@@ -1540,7 +1545,18 @@ function ModalConvertirFactura({ open, onClose, venta, fiscal }) {
   const vacio = { nombre: "", nif: "", direccion: "", cp: "", ciudad: "", email: "" };
   const [c, setC] = useState(vacio);
   const [guardando, setGuardando] = useState(false);
-  useEffect(() => { if (open) setC(vacio); }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    setC(vacio);
+    if (!venta?.clienteId) return;
+    let vivo = true;
+    getDoc(docClub(COL_CLIENTES, venta.clienteId)).then((d) => {
+      if (!vivo || !d.exists()) return;
+      const x = d.data();
+      setC({ nombre: x.nombre || venta.clienteNombre || "", nif: x.nif || "", direccion: x.direccion || "", cp: x.cp || "", ciudad: x.ciudad || "", email: x.email || "" });
+    }).catch(() => {});
+    return () => { vivo = false; };
+  }, [open]);
   if (!open) return null;
   async function emitir() {
     if (!c.nombre.trim() || !c.nif.trim() || !c.direccion.trim()) { alert("Nombre, NIF y dirección del cliente son obligatorios en una factura."); return; }
@@ -1560,6 +1576,7 @@ function ModalConvertirFactura({ open, onClose, venta, fiscal }) {
   return (
     <Modal open={open} onClose={onClose} title={`Factura del ticket ${venta.numeroTicket}`}>
       <p className="text-xs text-[#4B5563] mb-3">Se emitirá una factura con número correlativo de la serie {serieDoc("factura", new Date().getFullYear())} (p. ej. {formatoNumeroDoc(serieDoc("factura", new Date().getFullYear()), 1, new Date().getFullYear())}) que sustituye a la factura simplificada nº {venta.numeroTicket}.</p>
+      {venta.clienteId && <p className="text-xs text-[#2E7D4F] mb-3">Datos rellenados desde la ficha de {venta.clienteNombre}. Puedes corregirlos antes de emitir.</p>}
       {campo("nombre", "Nombre o razón social *")}
       {campo("nif", "NIF / CIF *")}
       {campo("direccion", "Dirección *")}
@@ -1627,7 +1644,7 @@ function ModalDatosFiscales({ open, onClose, fiscal }) {
   );
 }
 
-function TPV({ productos, empleados }) {
+function TPV({ productos, empleados, clientes }) {
   const fiscal = useDatosFiscales();
   const [ultimaVenta, setUltimaVenta] = useState(null);
   const [carrito, setCarrito] = useState([]); // [{producto, cantidad}]
@@ -1635,6 +1652,7 @@ function TPV({ productos, empleados }) {
   const [metodoPago, setMetodoPago] = useState(METODOS_PAGO[0]);
   const [busqueda, setBusqueda] = useState("");
   const [guardando, setGuardando] = useState(false);
+  const [cliente, setCliente] = useState(null);
 
   const disponibles = productos.datos.filter((p) => p.activo !== false && p.nombre.toLowerCase().includes(busqueda.toLowerCase()));
 
@@ -1669,6 +1687,7 @@ function TPV({ productos, empleados }) {
       numeroTicket, tipoDoc: "factura_simplificada",
       empleadoId, empleadoNombre: empleado?.nombre || "—",
       metodoPago,
+      ...(cliente ? { clienteId: cliente.id, clienteNombre: cliente.nombre || "", numeroSocio: cliente.numeroSocio || "" } : {}),
       baseImponibleTotal, cuotaIVATotal, total,
       items: lineas.map((l) => ({
         productoId: l.producto.id, nombre: l.producto.nombre, cantidad: l.cantidad,
@@ -1683,6 +1702,7 @@ function TPV({ productos, empleados }) {
       await crearDoc("proshop_movimientosStock", { productoId: l.producto.id, tipo: "venta", cantidad: -l.cantidad, motivo: `Venta #${numeroTicket}`, empleadoId });
     }
     setCarrito([]);
+    setCliente(null);
     setGuardando(false);
   }
 
@@ -1692,7 +1712,8 @@ function TPV({ productos, empleados }) {
       <Modal open={!!ultimaVenta} onClose={() => setUltimaVenta(null)} title={ultimaVenta ? `✅ Venta cobrada · ${ultimaVenta.numeroTicket}` : ""}>
         {ultimaVenta && <div className="text-sm">
           <p className="text-[#4B5563]">Total <b className="text-[#111827]">{euros(ultimaVenta.total)}</b> · {ultimaVenta.metodoPago}</p>
-          <AccionesDocumento venta={ultimaVenta} fiscal={fiscal} />
+          {ultimaVenta.clienteNombre && <p className="text-[#4B5563] mt-1">Cliente: <b className="text-[#111827]">{ultimaVenta.clienteNombre}</b>{ultimaVenta.numeroSocio ? ` · Socio ${ultimaVenta.numeroSocio}` : ""}</p>}
+          <AccionesDocumento venta={ultimaVenta} fiscal={fiscal} emailCliente={clientes.datos.find((c) => c.id === ultimaVenta.clienteId)?.email} />
         </div>}
       </Modal>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -1744,6 +1765,9 @@ function TPV({ productos, empleados }) {
               {empleados.datos.map((e) => <option key={e.id} value={e.id}>{e.nombre}</option>)}
             </select>
           </Field>
+          <Field label="Cliente (opcional)">
+            <SelectorCliente clientes={clientes} value={cliente} onChange={setCliente} />
+          </Field>
           <Field label="Método de pago">
             <select className={inputCls} value={metodoPago} onChange={(e) => setMetodoPago(e.target.value)}>
               {METODOS_PAGO.map((m) => <option key={m}>{m}</option>)}
@@ -1768,7 +1792,18 @@ function TPV({ productos, empleados }) {
 // ════════════════════════════════════════════════════════════════════
 // HISTORIAL DE VENTAS
 // ════════════════════════════════════════════════════════════════════
-function HistorialVentas({ ventas, userRole }) {
+function HistorialVentas({ ventas, userRole, clientes }) {
+  const [filtroCliente, setFiltroCliente] = useState("");
+  const [conCliente, setConCliente] = useState("todas");
+  const lista = useMemo(() => {
+    const t = normTxt(filtroCliente);
+    return ventas.datos.filter((v) => {
+      if (conCliente === "con" && !v.clienteId) return false;
+      if (conCliente === "sin" && v.clienteId) return false;
+      if (t && !(normTxt(v.clienteNombre).includes(t) || normTxt(v.numeroSocio).includes(t))) return false;
+      return true;
+    });
+  }, [ventas.datos, filtroCliente, conCliente]);
   const [abiertaId, setAbiertaId] = useState(null);
   const abierta = abiertaId && ventas.datos.find((v) => v.id === abiertaId);
   const setAbierta = (v) => setAbiertaId(v ? v.id : null);
@@ -1780,12 +1815,25 @@ function HistorialVentas({ ventas, userRole }) {
         {userRole === "superadmin" && <BotonSecundario onClick={() => setModalFiscal(true)} icon={Settings2}>Datos fiscales</BotonSecundario>}
       </Cabecera>
       <ModalDatosFiscales open={modalFiscal} onClose={() => setModalFiscal(false)} fiscal={fiscal} />
-      <Tarjeta className="overflow-hidden">
+      <div className="flex flex-wrap items-center gap-3 mb-4">
+        <div className="relative flex-1 min-w-[220px]">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+          <input className={cx(inputCls, "pl-9")} placeholder="Filtrar por cliente (nombre o nº de socio)" value={filtroCliente} onChange={(e) => setFiltroCliente(e.target.value)} />
+        </div>
+        <select className={cx(inputCls, "w-auto")} value={conCliente} onChange={(e) => setConCliente(e.target.value)}>
+          <option value="todas">Todas las ventas</option>
+          <option value="con">Solo con cliente</option>
+          <option value="sin">Solo sin cliente</option>
+        </select>
+        {(filtroCliente || conCliente !== "todas") && <p className="text-sm text-[#4B5563]">{lista.length} ventas · {euros(lista.reduce((s, v) => s + (Number(v.total) || 0), 0))}</p>}
+      </div>
+      <Tarjeta className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-left">
             <tr className="border-b border-[#E5E7EB]">
               <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Ticket</th>
               <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Fecha</th>
+              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Cliente</th>
               <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Empleado</th>
               <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Pago</th>
               <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Base</th>
@@ -1794,7 +1842,7 @@ function HistorialVentas({ ventas, userRole }) {
             </tr>
           </thead>
           <tbody>
-            {ventas.datos.map((v) => (
+            {lista.map((v) => (
               <tr key={v.id} className="border-b border-[#F0F1F3] last:border-0 hover:bg-[#F3F4F6] cursor-pointer transition-colors" onClick={() => setAbierta(v)}>
                 <td className="px-5 py-3">
                   <div className="flex items-center gap-2.5">
@@ -1804,6 +1852,7 @@ function HistorialVentas({ ventas, userRole }) {
                   </div>
                 </td>
                 <td className="px-5 py-3 text-[#4B5563]">{fechaCorta(v.creadoEn)} · {horaCorta(v.creadoEn)}</td>
+                <td className="px-5 py-3">{v.clienteNombre ? <><p className="text-[#111827]">{v.clienteNombre}</p>{v.numeroSocio && <p className="text-xs text-[#4B5563]">Socio {v.numeroSocio}</p>}</> : <span className="text-[#9CA3AF]">—</span>}</td>
                 <td className="px-5 py-3 text-[#111827]">{v.empleadoNombre}</td>
                 <td className="px-5 py-3"><Badge>{v.metodoPago}</Badge></td>
                 <td className="px-5 py-3 text-[#4B5563]">{euros(v.baseImponibleTotal)}</td>
@@ -1811,7 +1860,7 @@ function HistorialVentas({ ventas, userRole }) {
                 <td className="px-5 py-3 font-semibold" style={{ color: PRIMARY }}>{euros(v.total)}</td>
               </tr>
             ))}
-            {ventas.datos.length === 0 && <tr><td colSpan={7} className="px-5 py-8 text-center text-[#4B5563]">Sin ventas registradas todavía.</td></tr>}
+            {lista.length === 0 && <tr><td colSpan={8} className="px-5 py-8 text-center text-[#4B5563]">{ventas.datos.length === 0 ? "Sin ventas registradas todavía." : "Ninguna venta coincide con el filtro."}</td></tr>}
           </tbody>
         </table>
       </Tarjeta>
@@ -1820,6 +1869,7 @@ function HistorialVentas({ ventas, userRole }) {
         {abierta && (
           <div className="text-sm">
             <p className="text-[#4B5563] mb-3">{fechaCorta(abierta.creadoEn)} · {horaCorta(abierta.creadoEn)} · {abierta.empleadoNombre} · {abierta.metodoPago}</p>
+            {abierta.clienteNombre && <p className="text-[#4B5563] mb-3 -mt-2">Cliente: <b className="text-[#111827]">{abierta.clienteNombre}</b>{abierta.numeroSocio ? ` · Socio ${abierta.numeroSocio}` : ""}</p>}
             <div className="space-y-1.5 mb-3">
               {abierta.items?.map((it, i) => (
                 <div key={i} className="flex justify-between">
@@ -1834,10 +1884,367 @@ function HistorialVentas({ ventas, userRole }) {
               <div className="flex justify-between font-semibold" style={{ color: PRIMARY }}><span>Total</span><span>{euros(abierta.total)}</span></div>
             </div>
             {abierta.factura && <p className="text-xs text-[#2E7D4F] mt-3">Facturado a {abierta.factura.cliente?.nombre} ({abierta.factura.cliente?.nif}) · factura {abierta.factura.numero}</p>}
-            <AccionesDocumento venta={abierta} fiscal={fiscal} />
+            <AccionesDocumento venta={abierta} fiscal={fiscal} emailCliente={clientes.datos.find((c) => c.id === abierta.clienteId)?.email} />
           </div>
         )}
       </Modal>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════
+// CLIENTES / SOCIOS — colección clubes/{club}/proshop_clientes
+// ID del documento: "gm-{idGolfManager}" si viene de Golf Manager; si no,
+// ID automático. Se lee SIN orderBy (los socios importados podrían no
+// tener creadoEn) y se ordena por nombre en el navegador.
+// ════════════════════════════════════════════════════════════════════
+const COL_CLIENTES = "proshop_clientes";
+const CLIENTE_CAMPOS = ["idGolfManager", "nombre", "numeroSocio", "nif", "email", "telefono", "direccion", "cp", "ciudad", "provincia", "tipo", "etiquetas", "handicap", "licencia", "aceptaComunicaciones", "esEmpresa", "origen"];
+const CLIENTE_VACIO = { idGolfManager: "", nombre: "", numeroSocio: "", nif: "", email: "", telefono: "", direccion: "", cp: "", ciudad: "", provincia: "", tipo: "", etiquetas: [], handicap: "", licencia: "", aceptaComunicaciones: false, esEmpresa: false, origen: "manual" };
+
+function useClientes() {
+  const [datos, setDatos] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  useEffect(() => onSnapshot(coleccionClub(COL_CLIENTES), (snap) => {
+    const arr = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+    arr.sort((a, b) => String(a.nombre || "").localeCompare(String(b.nombre || ""), "es"));
+    setDatos(arr);
+    setCargando(false);
+  }, (err) => { console.error("Error leyendo clientes:", err); setCargando(false); }), []);
+  return { datos, cargando };
+}
+
+const normTxt = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+function aBool(v) { if (typeof v === "boolean") return v; return ["true", "si", "s", "1", "yes", "y", "x", "verdadero"].includes(normTxt(v)); }
+function aEtiquetas(v) {
+  if (Array.isArray(v)) return v.map((x) => String(x).trim()).filter(Boolean);
+  if (v == null || v === "") return [];
+  return String(v).split(/[,;|]/).map((x) => x.trim()).filter(Boolean);
+}
+function aHandicap(v) {
+  if (v === "" || v == null) return null;
+  const n = Number(String(v).replace(",", "."));
+  return Number.isFinite(n) ? n : String(v).trim();
+}
+// Normaliza un objeto (importado o del formulario) a los campos de cliente.
+// Solo incluye los campos que vienen, para que un merge no borre nada.
+function limpiarCliente(o) {
+  const r = {};
+  for (const k of CLIENTE_CAMPOS) {
+    const v = o[k];
+    if (v === undefined) continue;
+    if (k === "etiquetas") r[k] = aEtiquetas(v);
+    else if (k === "aceptaComunicaciones" || k === "esEmpresa") r[k] = aBool(v);
+    else if (k === "handicap") r[k] = aHandicap(v);
+    else r[k] = v == null ? "" : String(v).trim();
+  }
+  return r;
+}
+function clienteCoincide(c, q, soloBasico = false) {
+  const t = normTxt(q);
+  if (!t) return true;
+  const campos = soloBasico ? [c.nombre, c.numeroSocio, c.telefono] : [c.nombre, c.numeroSocio, c.nif, c.email, c.telefono];
+  if (campos.some((x) => normTxt(x).includes(t))) return true;
+  const dig = t.replace(/\D/g, "");
+  return dig.length >= 3 && String(c.telefono || "").replace(/\D/g, "").includes(dig);
+}
+function etiquetaCliente(c) { return c ? `${c.nombre || "(sin nombre)"}${c.numeroSocio ? " · Socio " + c.numeroSocio : ""}` : ""; }
+
+// Buscador de cliente reutilizable (TPV). value = cliente elegido o null.
+function SelectorCliente({ clientes, value, onChange }) {
+  const [q, setQ] = useState("");
+  const [abierto, setAbierto] = useState(false);
+  const resultados = useMemo(() => (q.trim() ? clientes.datos.filter((c) => clienteCoincide(c, q, true)).slice(0, 8) : []), [q, clientes.datos]);
+  if (value) {
+    return (
+      <div className="flex items-center justify-between gap-2 border border-[#E5E7EB] rounded-xl px-3.5 py-2.5 text-sm bg-[#EFF3FE]">
+        <div className="min-w-0">
+          <p className="font-medium text-[#111827] truncate">{value.nombre}</p>
+          <p className="text-xs text-[#4B5563] truncate">{[value.numeroSocio && "Socio " + value.numeroSocio, value.telefono, value.email].filter(Boolean).join(" · ") || "—"}</p>
+        </div>
+        <button onClick={() => onChange(null)} title="Quitar cliente" className="p-1 rounded-md text-[#4B5563] hover:bg-white"><X size={15} /></button>
+      </div>
+    );
+  }
+  return (
+    <div className="relative">
+      <input className={inputCls} placeholder="Nombre, nº de socio o teléfono (opcional)" value={q}
+        onChange={(e) => { setQ(e.target.value); setAbierto(true); }} onFocus={() => setAbierto(true)} onBlur={() => setTimeout(() => setAbierto(false), 150)} />
+      {abierto && q.trim() && (
+        <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-[#E5E7EB] rounded-xl shadow-lg max-h-64 overflow-y-auto">
+          {resultados.map((c) => (
+            <button key={c.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange(c); setQ(""); setAbierto(false); }}
+              className="w-full text-left px-3.5 py-2 hover:bg-[#F3F4F6] text-sm border-b border-[#F0F1F3] last:border-0">
+              <p className="font-medium text-[#111827]">{c.nombre}</p>
+              <p className="text-xs text-[#4B5563]">{[c.numeroSocio && "Socio " + c.numeroSocio, c.telefono].filter(Boolean).join(" · ") || "—"}</p>
+            </button>
+          ))}
+          {resultados.length === 0 && <p className="px-3.5 py-2.5 text-sm text-[#4B5563]">Sin coincidencias.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ModalCliente({ open, onClose, cliente, ventas, tipos }) {
+  const [f, setF] = useState(CLIENTE_VACIO);
+  const [etqTxt, setEtqTxt] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const base = { ...CLIENTE_VACIO, ...(cliente || {}) };
+    setF({ ...base, handicap: base.handicap == null ? "" : String(base.handicap) });
+    setEtqTxt(aEtiquetas(base.etiquetas).join(", "));
+  }, [open, cliente?.id]);
+  const compras = useMemo(() => (cliente ? ventas.datos.filter((v) => v.clienteId === cliente.id) : []), [cliente, ventas.datos]);
+  const totalGastado = compras.reduce((s, v) => s + (Number(v.total) || 0), 0);
+  if (!open) return null;
+  async function guardar() {
+    if (!f.nombre.trim()) { alert("El nombre es obligatorio."); return; }
+    setGuardando(true);
+    try {
+      const datos = limpiarCliente({ ...f, etiquetas: etqTxt });
+      delete datos.origen;
+      if (cliente) {
+        await updateDoc(docClub(COL_CLIENTES, cliente.id), { ...datos, actualizadoEn: serverTimestamp() });
+      } else {
+        await addDoc(coleccionClub(COL_CLIENTES), { ...datos, origen: "manual", creadoEn: serverTimestamp(), actualizadoEn: serverTimestamp() });
+      }
+      onClose();
+    } catch (e) { alert("No se pudo guardar el cliente: " + (e?.message || e)); }
+    setGuardando(false);
+  }
+  const campo = (k, l, props = {}) => <Field label={l}><input className={inputCls} value={f[k] ?? ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...props} /></Field>;
+  const check = (k, l) => (
+    <label className="flex items-center gap-2 text-sm text-[#111827] mb-3 cursor-pointer">
+      <input type="checkbox" checked={!!f[k]} onChange={(e) => setF({ ...f, [k]: e.target.checked })} className="w-4 h-4 accent-[#2563EB]" /> {l}
+    </label>
+  );
+  return (
+    <Modal open={open} onClose={onClose} title={cliente ? `Ficha · ${cliente.nombre || "Cliente"}` : "Nuevo cliente"} wide>
+      {cliente && (
+        <p className="text-xs text-[#4B5563] mb-3">
+          Origen: {cliente.origen || "—"}{cliente.idGolfManager ? ` · ID Golf Manager ${cliente.idGolfManager}` : ""}
+          {cliente.actualizadoEn ? ` · Actualizado ${fechaCorta(cliente.actualizadoEn)}` : ""}
+        </p>
+      )}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+        <div className="sm:col-span-2">{campo("nombre", "Nombre o razón social *")}</div>
+        {campo("numeroSocio", "Nº de socio")}
+        {campo("nif", "NIF / CIF")}
+        {campo("email", "Email", { type: "email" })}
+        {campo("telefono", "Teléfono", { type: "tel" })}
+        <div className="sm:col-span-2">{campo("direccion", "Dirección")}</div>
+        {campo("cp", "Código postal")}
+        {campo("ciudad", "Ciudad")}
+        {campo("provincia", "Provincia")}
+        {campo("tipo", "Tipo (socio, abonado, cliente…)", { list: "tipos-cliente" })}
+        {campo("handicap", "Hándicap", { inputMode: "decimal" })}
+        {campo("licencia", "Licencia")}
+        <div className="sm:col-span-2">
+          <Field label="Etiquetas (separadas por comas)"><input className={inputCls} value={etqTxt} onChange={(e) => setEtqTxt(e.target.value)} placeholder="p. ej. VIP, juvenil" /></Field>
+        </div>
+      </div>
+      <datalist id="tipos-cliente">{tipos.map((t) => <option key={t} value={t} />)}</datalist>
+      {check("aceptaComunicaciones", "Acepta comunicaciones comerciales")}
+      {check("esEmpresa", "Es empresa")}
+      <BotonPrimario onClick={guardar} disabled={guardando} icon={Contact}>{guardando ? "Guardando…" : cliente ? "Guardar cambios" : "Crear cliente"}</BotonPrimario>
+
+      {cliente && (
+        <div className="mt-6 pt-5 border-t border-[#E5E7EB]">
+          <div className="flex items-center justify-between mb-3">
+            <p className="font-semibold text-[#111827]">Historial de compras</p>
+            <p className="text-sm text-[#4B5563]">{compras.length} compra{compras.length === 1 ? "" : "s"} · Total gastado <b style={{ color: PRIMARY }}>{euros(totalGastado)}</b></p>
+          </div>
+          <div className="space-y-2 max-h-72 overflow-y-auto">
+            {compras.map((v) => (
+              <div key={v.id} className="text-sm border border-[#F0F1F3] rounded-lg px-3 py-2">
+                <div className="flex justify-between gap-2">
+                  <span className="font-medium text-[#111827]">{v.numeroTicket}{v.factura ? ` · Factura ${v.factura.numero}` : ""}</span>
+                  <span className="font-semibold" style={{ color: PRIMARY }}>{euros(v.total)}</span>
+                </div>
+                <p className="text-xs text-[#4B5563]">{fechaCorta(v.creadoEn)} · {horaCorta(v.creadoEn)} · {v.metodoPago} · {(v.items || []).map((it) => `${it.cantidad}× ${it.nombre}`).join(", ")}</p>
+              </div>
+            ))}
+            {compras.length === 0 && <p className="text-sm text-[#4B5563]">Este cliente aún no tiene compras registradas.</p>}
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function csvCelda(v) {
+  const s = Array.isArray(v) ? v.join(" | ") : typeof v === "boolean" ? (v ? "Sí" : "No") : String(v ?? "");
+  return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function Clientes({ clientes, ventas, userRole }) {
+  const esSuper = userRole === "superadmin";
+  const [q, setQ] = useState("");
+  const [tipo, setTipo] = useState("");
+  const [etiqueta, setEtiqueta] = useState("");
+  const [soloComunicaciones, setSoloComunicaciones] = useState(false);
+  const [editandoId, setEditandoId] = useState(null); // null cerrado · "nuevo" · id
+  const [importando, setImportando] = useState(null);
+  const [mensaje, setMensaje] = useState("");
+
+  const tipos = useMemo(() => [...new Set(clientes.datos.map((c) => String(c.tipo || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es")), [clientes.datos]);
+  const etiquetas = useMemo(() => [...new Set(clientes.datos.flatMap((c) => aEtiquetas(c.etiquetas)))].sort((a, b) => a.localeCompare(b, "es")), [clientes.datos]);
+  const filtrados = useMemo(() => clientes.datos.filter((c) =>
+    clienteCoincide(c, q)
+    && (!tipo || String(c.tipo || "").trim() === tipo)
+    && (!etiqueta || aEtiquetas(c.etiquetas).includes(etiqueta))
+    && (!soloComunicaciones || c.aceptaComunicaciones === true)
+  ), [clientes.datos, q, tipo, etiqueta, soloComunicaciones]);
+  const gastoPorCliente = useMemo(() => {
+    const m = {};
+    ventas.datos.forEach((v) => { if (v.clienteId) m[v.clienteId] = (m[v.clienteId] || 0) + (Number(v.total) || 0); });
+    return m;
+  }, [ventas.datos]);
+  const editando = editandoId && editandoId !== "nuevo" ? clientes.datos.find((c) => c.id === editandoId) : null;
+  const MAX_FILAS = 300;
+
+  async function importar(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    let arr;
+    try { arr = JSON.parse(await file.text()); } catch { alert("El archivo no es un JSON válido."); return; }
+    if (!Array.isArray(arr)) { alert("El JSON debe ser un array de clientes: [ { ... }, { ... } ]"); return; }
+    const existentes = new Set(clientes.datos.map((c) => c.id));
+    const porSocio = new Map(clientes.datos.filter((c) => c.numeroSocio && !c.idGolfManager).map((c) => [String(c.numeroSocio).trim(), c.id]));
+    let nuevos = 0, actualizados = 0, saltados = 0;
+    const ops = [];
+    for (const o of arr) {
+      if (!o || typeof o !== "object") { saltados++; continue; }
+      const datos = limpiarCliente(o);
+      if (!datos.nombre && !datos.idGolfManager && !datos.numeroSocio) { saltados++; continue; }
+      let id;
+      if (datos.idGolfManager) id = "gm-" + datos.idGolfManager.replace(/[/\s]+/g, "-");
+      else if (datos.numeroSocio && porSocio.has(datos.numeroSocio)) id = porSocio.get(datos.numeroSocio);
+      else id = doc(coleccionClub(COL_CLIENTES)).id;
+      const existe = existentes.has(id);
+      if (existe) { if (!o.origen) delete datos.origen; actualizados++; }
+      else {
+        if (!datos.origen) datos.origen = datos.idGolfManager ? "golfmanager" : "importacion";
+        datos.creadoEn = serverTimestamp();
+        nuevos++;
+        existentes.add(id);
+      }
+      datos.actualizadoEn = serverTimestamp();
+      ops.push([id, datos]);
+    }
+    if (ops.length === 0) { alert("No se encontró ningún cliente válido en el archivo."); return; }
+    if (!confirm(`Se van a guardar ${ops.length} clientes (${nuevos} nuevos y ${actualizados} ya existentes). ¿Continuar?`)) return;
+    setImportando({ hechos: 0, total: ops.length });
+    try {
+      for (let i = 0; i < ops.length; i += 400) {
+        const lote = writeBatch(db);
+        ops.slice(i, i + 400).forEach(([id, datos]) => lote.set(docClub(COL_CLIENTES, id), datos, { merge: true }));
+        await lote.commit();
+        setImportando({ hechos: Math.min(i + 400, ops.length), total: ops.length });
+      }
+      setMensaje(`${nuevos} importados / ${actualizados} actualizados${saltados ? ` (${saltados} filas sin datos ignoradas)` : ""}`);
+    } catch (err) {
+      alert("La importación se ha detenido por un error: " + (err?.message || err) + "\nLos lotes anteriores sí se guardaron; puedes repetir la importación sin duplicar.");
+    }
+    setImportando(null);
+  }
+
+  function exportarCSV() {
+    const lista = filtrados.filter((c) => c.aceptaComunicaciones === true);
+    if (lista.length === 0) { alert("No hay clientes en el filtro actual que acepten comunicaciones."); return; }
+    const cols = ["nombre", "numeroSocio", "nif", "email", "telefono", "direccion", "cp", "ciudad", "provincia", "tipo", "etiquetas", "handicap", "licencia", "esEmpresa"];
+    const csv = "﻿" + [cols.join(";"), ...lista.map((c) => cols.map((k) => csvCelda(c[k])).join(";"))].join("\r\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = `clientes-comunicaciones-${fechaId()}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  return (
+    <div>
+      <Cabecera titulo="Clientes" subtitulo="Socios y clientes del Proshop, con su historial de compras.">
+        {esSuper && (
+          <label className={cx("inline-flex items-center gap-2 px-4.5 py-2.5 rounded-xl text-sm font-semibold border border-[#E5E7EB] text-[#111827] bg-white hover:bg-[#F3F4F6] shadow-sm cursor-pointer", importando && "opacity-50 pointer-events-none")}>
+            <Upload size={16} strokeWidth={2.25} /> Importar socios (JSON)
+            <input type="file" accept=".json,application/json" className="hidden" onChange={importar} />
+          </label>
+        )}
+        <BotonSecundario onClick={exportarCSV} icon={Download}>Exportar CSV</BotonSecundario>
+        <BotonPrimario onClick={() => setEditandoId("nuevo")}>Nuevo cliente</BotonPrimario>
+      </Cabecera>
+
+      {importando && <div className="mb-4 rounded-xl px-4 py-3 text-sm bg-[#EFF3FE] text-[#1D4ED8] flex items-center gap-2"><Loader2 size={16} className="animate-spin" /> Importando… {importando.hechos} de {importando.total}</div>}
+      {mensaje && !importando && (
+        <div className="mb-4 rounded-xl px-4 py-3 text-sm bg-[#E5F4EA] text-[#2E7D4F] flex items-center justify-between gap-2">
+          <span>✅ {mensaje}</span>
+          <button onClick={() => setMensaje("")} className="p-1"><X size={15} /></button>
+        </div>
+      )}
+
+      <Tarjeta className="p-4 mb-4">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-center">
+          <div className="relative md:col-span-2">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+            <input className={cx(inputCls, "pl-9")} placeholder="Buscar por nombre, nº de socio, NIF, email o teléfono" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <select className={inputCls} value={tipo} onChange={(e) => setTipo(e.target.value)}>
+            <option value="">Todos los tipos</option>
+            {tipos.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+          <select className={inputCls} value={etiqueta} onChange={(e) => setEtiqueta(e.target.value)}>
+            <option value="">Todas las etiquetas</option>
+            {etiquetas.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </div>
+        <div className="flex items-center justify-between flex-wrap gap-2 mt-3">
+          <label className="flex items-center gap-2 text-sm text-[#111827] cursor-pointer">
+            <input type="checkbox" checked={soloComunicaciones} onChange={(e) => setSoloComunicaciones(e.target.checked)} className="w-4 h-4 accent-[#2563EB]" />
+            Solo los que aceptan comunicaciones
+          </label>
+          <p className="text-sm text-[#4B5563]">{clientes.cargando ? "Cargando…" : `${filtrados.length} de ${clientes.datos.length} clientes`}</p>
+        </div>
+      </Tarjeta>
+
+      <Tarjeta className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-left">
+            <tr className="border-b border-[#E5E7EB]">
+              {["Cliente", "Nº socio", "Tipo", "Contacto", "Etiquetas", "Comunic.", "Gastado"].map((h) => (
+                <th key={h} className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {filtrados.slice(0, MAX_FILAS).map((c) => (
+              <tr key={c.id} className="border-b border-[#F0F1F3] last:border-0 hover:bg-[#F3F4F6] cursor-pointer transition-colors" onClick={() => setEditandoId(c.id)}>
+                <td className="px-5 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <Avatar nombre={c.nombre || ""} />
+                    <div className="min-w-0">
+                      <p className="text-[#111827] font-medium">{c.nombre || "(sin nombre)"}</p>
+                      {c.nif && <p className="text-xs text-[#4B5563]">{c.nif}</p>}
+                    </div>
+                  </div>
+                </td>
+                <td className="px-5 py-3 text-[#111827]">{c.numeroSocio || "—"}</td>
+                <td className="px-5 py-3">{c.tipo ? <Badge tone="dorado">{c.tipo}</Badge> : <span className="text-[#9CA3AF]">—</span>}</td>
+                <td className="px-5 py-3 text-[#4B5563]"><p>{c.telefono || ""}</p><p className="text-xs">{c.email || ""}</p></td>
+                <td className="px-5 py-3"><div className="flex flex-wrap gap-1">{aEtiquetas(c.etiquetas).map((t) => <Badge key={t}>{t}</Badge>)}</div></td>
+                <td className="px-5 py-3">{c.aceptaComunicaciones ? <Badge tone="verde">Sí</Badge> : <Badge>No</Badge>}</td>
+                <td className="px-5 py-3 font-semibold" style={{ color: PRIMARY }}>{gastoPorCliente[c.id] ? euros(gastoPorCliente[c.id]) : "—"}</td>
+              </tr>
+            ))}
+            {!clientes.cargando && filtrados.length === 0 && <tr><td colSpan={7} className="px-5 py-8 text-center text-[#4B5563]">{clientes.datos.length === 0 ? "Todavía no hay clientes. Crea uno o importa los socios." : "Ningún cliente coincide con la búsqueda."}</td></tr>}
+          </tbody>
+        </table>
+        {filtrados.length > MAX_FILAS && <p className="px-5 py-3 text-xs text-[#4B5563] border-t border-[#E5E7EB]">Mostrando los primeros {MAX_FILAS} de {filtrados.length}. Afina la búsqueda para ver el resto.</p>}
+      </Tarjeta>
+
+      <ModalCliente open={!!editandoId} onClose={() => setEditandoId(null)} cliente={editando} ventas={ventas} tipos={tipos} />
     </div>
   );
 }
@@ -3172,6 +3579,7 @@ export default function App() {
   const caja = useColeccion("proshop_caja", "fecha", "desc");
   const inventarios = useColeccion("proshop_inventarios", "fecha", "desc");
   const programasInv = useColeccion("proshop_inventario_prog", "fecha", "asc");
+  const clientes = useClientes();
   useInventariosAuto(productos, inventarios, programasInv);
 
   useSemillas(empleados, categorias);
@@ -3179,7 +3587,7 @@ export default function App() {
   const titulos = {
     panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas",
     fichajes: "Fichajes", productos: "Productos", ofertas: "Ofertas", equipo: "Equipo",
-    ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
+    ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", clientes: "Clientes", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
   };
 
   if (cargandoAuth) return <CargandoAuth />;
@@ -3211,9 +3619,10 @@ export default function App() {
           {vista === "mi_agenda" && userRole === "superadmin" && <MiAgendaVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "mi_tareas" && userRole === "superadmin" && <MisTareasVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "diario" && userRole === "superadmin" && <DiarioVista db={db} F={MI_AGENDA_F} area="Proshop" ink="#1f2a33" soft="#5C6C62" />}
-          {vista === "ventas" && <TPV productos={productos} empleados={empleados} />}
+          {vista === "ventas" && <TPV productos={productos} empleados={empleados} clientes={clientes} />}
           {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} />}
-          {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} />}
+          {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} />}
+          {vista === "clientes" && <Clientes clientes={clientes} ventas={ventas} userRole={userRole} />}
           {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb />}
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
           {vista === "productos" && <Productos productos={productos} categorias={categorias} />}
