@@ -1408,16 +1408,22 @@ function Productos({ productos, categorias }) {
 // ════════════════════════════════════════════════════════════════════
 // ═══════════════════════════════════════════════════════════════════
 // TICKETS (FACTURA SIMPLIFICADA) Y FACTURAS — numeración correlativa
-//  · Cada venta recibe un nº de factura simplificada SGT000001-26 (serie SGT,
-//    6 dígitos, año con 2 cifras), correlativo y sin huecos (contador en
-//    Firestore con transacción: proshop_config/contador-SGT-{año}).
-//  · Si el cliente la pide, el ticket se convierte en FACTURA completa
-//    SG0001-26 (contador-SG-{año}), que sustituye a la simplificada.
-//  · Los documentos antiguos (series T y F) conservan su número.
+//  · La serie depende de la FECHA del documento:
+//      - Hasta el 31/12/2026: tickets serie T (T2026-000001, contador-T-{año})
+//        y facturas serie F (F2026-0001, contador-F-{año}).
+//      - Desde el 1/1/2027: tickets serie SGT (SGT000001-27, contador-SGT-{año})
+//        y facturas serie SG (SG0001-27, contador-SG-{año}).
+//  · Cada venta recibe un nº de factura simplificada (ticket), correlativo y sin
+//    huecos (contador en Firestore con transacción: proshop_config/contador-{serie}-{año}).
+//  · Si el cliente la pide, el ticket se convierte en FACTURA completa, que
+//    sustituye a la simplificada.
+//  · Los documentos ya emitidos conservan su número (no se renumera nada).
 //  · Los datos fiscales del emisor se configuran una vez (solo superadmin).
 // ═══════════════════════════════════════════════════════════════════
-async function siguienteNumeroDoc(serie) {
-  const anio = new Date().getFullYear();
+// tipo: "ticket" | "factura". La serie y el año salen de la fecha del documento.
+async function siguienteNumeroDoc(tipo, fecha = new Date()) {
+  const anio = fecha.getFullYear();
+  const serie = serieDoc(tipo, anio);
   const ref = contadorRef(serie, anio);
   const n = await runTransaction(db, async (tx) => {
     const s = await tx.get(ref);
@@ -1427,10 +1433,13 @@ async function siguienteNumeroDoc(serie) {
   });
   return formatoNumeroDoc(serie, n, anio);
 }
-const SERIE_FACTURA = "SG";
-const SERIE_TICKET = "SGT";
+const ANIO_SERIES_SG = 2027; // desde el 1/1/2027: SG (facturas) y SGT (tickets)
+const serieDoc = (tipo, anio) => (anio >= ANIO_SERIES_SG ? (tipo === "ticket" ? "SGT" : "SG") : (tipo === "ticket" ? "T" : "F"));
 function formatoNumeroDoc(serie, n, anio) {
-  return `${serie}${String(n).padStart(serie === SERIE_TICKET ? 6 : 4, "0")}-${String(anio).slice(-2)}`;
+  // Series antiguas (hasta 2026): T2026-000001 / F2026-0001.
+  if (serie === "T" || serie === "F") return `${serie}${anio}-${String(n).padStart(serie === "T" ? 6 : 4, "0")}`;
+  // Series nuevas (desde 2027): SGT000001-27 / SG0001-27.
+  return `${serie}${String(n).padStart(serie === "SGT" ? 6 : 4, "0")}-${String(anio).slice(-2)}`;
 }
 const contadorRef = (serie, anio) => docClub("proshop_config", `contador-${serie}-${anio}`);
 const FISCAL_VACIO = { nombreComercial: "Caballero Golf Business", titular: "José Manuel Caballero Fernández", nif: "", direccion: "", cp: "", ciudad: "Ciudad Real", telefono: "692 18 17 48", email: "", web: "shopgolf.eu", pie: "Gracias por su compra. Cambios y devoluciones en 15 días con el ticket." };
@@ -1538,8 +1547,9 @@ function ModalConvertirFactura({ open, onClose, venta, fiscal }) {
     if (!venta.id) { alert("No se encuentra la venta."); return; }
     setGuardando(true);
     try {
-      const numero = await siguienteNumeroDoc(SERIE_FACTURA);
-      const factura = { numero, fecha: fechaId(), cliente: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, String(v).trim()])) };
+      const ahora = new Date();
+      const numero = await siguienteNumeroDoc("factura", ahora);
+      const factura = { numero, fecha: fechaId(ahora), cliente: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, String(v).trim()])) };
       await actualizarDoc("proshop_ventas", venta.id, { factura });
       abrirDocumento(htmlFactura({ ...venta, factura }, fiscal));
       onClose();
@@ -1549,7 +1559,7 @@ function ModalConvertirFactura({ open, onClose, venta, fiscal }) {
   const campo = (k, l, ph) => <Field label={l}><input className={inputCls} value={c[k]} placeholder={ph} onChange={(e) => setC({ ...c, [k]: e.target.value })} /></Field>;
   return (
     <Modal open={open} onClose={onClose} title={`Factura del ticket ${venta.numeroTicket}`}>
-      <p className="text-xs text-[#4B5563] mb-3">Se emitirá una factura con número correlativo que sustituye a esta factura simplificada.</p>
+      <p className="text-xs text-[#4B5563] mb-3">Se emitirá una factura con número correlativo de la serie {serieDoc("factura", new Date().getFullYear())} (p. ej. {formatoNumeroDoc(serieDoc("factura", new Date().getFullYear()), 1, new Date().getFullYear())}) que sustituye a la factura simplificada nº {venta.numeroTicket}.</p>
       {campo("nombre", "Nombre o razón social *")}
       {campo("nif", "NIF / CIF *")}
       {campo("direccion", "Dirección *")}
@@ -1564,14 +1574,16 @@ function ModalConvertirFactura({ open, onClose, venta, fiscal }) {
 function ModalDatosFiscales({ open, onClose, fiscal }) {
   const [f, setF] = useState(fiscal);
   const anio = new Date().getFullYear();
-  const [cont, setCont] = useState({ SG: "0", SGT: "0" });
-  const [contIni, setContIni] = useState({ SG: 0, SGT: 0 });
+  const SERIE_FACTURA = serieDoc("factura", anio);
+  const SERIE_TICKET = serieDoc("ticket", anio);
+  const [cont, setCont] = useState({ [SERIE_FACTURA]: "0", [SERIE_TICKET]: "0" });
+  const [contIni, setContIni] = useState({ [SERIE_FACTURA]: 0, [SERIE_TICKET]: 0 });
   const [guardando, setGuardando] = useState(false);
   useEffect(() => {
     if (!open) return;
     setF(fiscal);
     Promise.all([SERIE_FACTURA, SERIE_TICKET].map((s) => getDoc(contadorRef(s, anio)).then((d) => (d.exists() ? Number(d.data().ultimo) || 0 : 0)).catch(() => 0)))
-      .then(([sg, sgt]) => { setCont({ SG: String(sg), SGT: String(sgt) }); setContIni({ SG: sg, SGT: sgt }); });
+      .then(([fac, tic]) => { setCont({ [SERIE_FACTURA]: String(fac), [SERIE_TICKET]: String(tic) }); setContIni({ [SERIE_FACTURA]: fac, [SERIE_TICKET]: tic }); });
   }, [open]);
   if (!open) return null;
   async function guardar() {
@@ -1608,7 +1620,8 @@ function ModalDatosFiscales({ open, onClose, fiscal }) {
       <div className="grid grid-cols-2 gap-3">{campo("telefono", "Teléfono")}{campo("email", "Email")}</div>
       {campo("web", "Web")}
       {campo("pie", "Texto al pie del ticket")}
-      <div className="grid grid-cols-2 gap-3">{campoCont(SERIE_FACTURA, "Último nº factura SG este año")}{campoCont(SERIE_TICKET, "Último nº ticket SGT este año")}</div>
+      <div className="grid grid-cols-2 gap-3">{campoCont(SERIE_FACTURA, `Último nº factura ${SERIE_FACTURA} (${anio})`)}{campoCont(SERIE_TICKET, `Último nº ticket ${SERIE_TICKET} (${anio})`)}</div>
+      <p className="text-xs text-[#4B5563] mb-3">Hasta el 31/12/2026: series F (facturas) y T (tickets). Desde el 1/1/2027: SG (facturas, SG0001-27) y SGT (tickets, SGT000001-27), empezando en 1.</p>
       <BotonPrimario onClick={guardar} disabled={guardando}>{guardando ? "Guardando…" : "Guardar"}</BotonPrimario>
     </Modal>
   );
@@ -1650,7 +1663,7 @@ function TPV({ productos, empleados, siguienteTicket }) {
     setGuardando(true);
     const empleado = empleados.datos.find((e) => e.id === empleadoId);
     let numeroTicket;
-    try { numeroTicket = await siguienteNumeroDoc(SERIE_TICKET); }
+    try { numeroTicket = await siguienteNumeroDoc("ticket", new Date()); }
     catch (e) { alert("No se pudo obtener el número de ticket. Revisa la conexión y vuelve a cobrar."); setGuardando(false); return; }
     const datosVenta = {
       numeroTicket, tipoDoc: "factura_simplificada",
