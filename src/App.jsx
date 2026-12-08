@@ -2023,17 +2023,28 @@ const ESTILO_MODAL_CLIENTE = `
   .mc-interruptor.mc-on { background: #2563EB; }
   .mc-interruptor.mc-on::after { transform: translateX(20px); }
   .mc-toggle:focus-visible { outline: 2px solid #2563EB; outline-offset: 2px; }
-  .mc-pie { display: flex; justify-content: flex-end; gap: 12px; padding: 16px 32px; border-top: 1px solid #E5E7EB; background: #FFFFFF; }
+  .mc-pie { display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 16px 32px; border-top: 1px solid #E5E7EB; background: #FFFFFF; }
   .mc-btn { height: 44px; padding: 0 20px; border-radius: 8px; font-size: 15px; font-weight: 600; transition: background .15s, opacity .15s; }
   .mc-btn-sec { border: 1px solid #E5E7EB; background: #FFFFFF; color: #111827; }
   .mc-btn-sec:hover { background: #F3F4F6; }
   .mc-btn-pri { border: 1px solid #2563EB; background: #2563EB; color: #FFFFFF; }
   .mc-btn-pri:hover { background: #1D4ED8; }
+  .mc-btn-borrar { margin-right: auto; display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; background: transparent; color: #DC2626; padding: 0 12px; }
+  .mc-btn-borrar:hover { background: #FEF2F2; }
   .mc-btn:disabled { opacity: 0.5; cursor: not-allowed; }
   @media (max-width: 639px) { .mc-cabecera { padding: 20px 20px 16px; } .mc-cuerpo { padding: 20px; } .mc-pie { padding: 14px 20px; } }
   @keyframes modalIn { from { opacity: 0; transform: scale(.97) translateY(4px); } to { opacity: 1; transform: scale(1) translateY(0); } }
 `;
 const NUEVO_TIPO = "__nuevo__";
+
+// Pide confirmación y borra la ficha. Las ventas antiguas se conservan
+// (guardan el nombre del cliente), solo deja de estar enlazada la ficha.
+async function eliminarCliente(c) {
+  if (!c?.id) return false;
+  if (!confirm(`¿Eliminar a "${c.nombre || "este cliente"}"?\n\nSe borrará su ficha. Sus ventas anteriores se conservan en el historial.`)) return false;
+  try { await borrarDoc(COL_CLIENTES, c.id); return true; }
+  catch (e) { alert("No se pudo eliminar el cliente: " + (e?.message || e)); return false; }
+}
 
 function ModalCliente({ open, onClose, cliente, ventas, tipos, clientes = [] }) {
   const [f, setF] = useState(CLIENTE_VACIO);
@@ -2230,6 +2241,12 @@ function ModalCliente({ open, onClose, cliente, ventas, tipos, clientes = [] }) 
         </div>
 
         <div className="mc-pie">
+          {cliente && (
+            <button type="button" className="mc-btn mc-btn-borrar" disabled={guardando}
+              onClick={async () => { if (await eliminarCliente(cliente)) onClose(); }}>
+              <Trash2 size={16} /> Eliminar cliente
+            </button>
+          )}
           <button type="button" className="mc-btn mc-btn-sec" onClick={onClose}>Cancelar</button>
           <button type="button" className="mc-btn mc-btn-pri" onClick={guardar} disabled={guardando}>
             {guardando ? "Guardando…" : cliente ? "Guardar cambios" : "Crear cliente"}
@@ -2379,7 +2396,7 @@ function Clientes({ clientes, ventas, userRole }) {
         <table className="w-full text-sm">
           <thead className="text-left">
             <tr className="border-b border-[#E5E7EB]">
-              {["Cliente", "Nº socio", "Tipo", "Contacto", "Etiquetas", "Comunic.", "Gastado"].map((h) => (
+              {["Cliente", "Nº socio", "Tipo", "Contacto", "Etiquetas", "Comunic.", "Gastado", ""].map((h) => (
                 <th key={h} className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">{h}</th>
               ))}
             </tr>
@@ -2402,9 +2419,13 @@ function Clientes({ clientes, ventas, userRole }) {
                 <td className="px-5 py-3"><div className="flex flex-wrap gap-1">{aEtiquetas(c.etiquetas).map((t) => <Badge key={t}>{t}</Badge>)}</div></td>
                 <td className="px-5 py-3">{c.aceptaComunicaciones ? <Badge tone="verde">Sí</Badge> : <Badge>No</Badge>}</td>
                 <td className="px-5 py-3 font-semibold" style={{ color: PRIMARY }}>{gastoPorCliente[c.id] ? euros(gastoPorCliente[c.id]) : "—"}</td>
+                <td className="px-3 py-3 whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
+                  <button onClick={() => setEditandoId(c.id)} title="Editar" className="p-1.5 text-[#4B5563] hover:text-[#111827] rounded-lg hover:bg-white transition-colors"><Pencil size={15} /></button>
+                  <button onClick={() => eliminarCliente(c)} title="Eliminar" className="p-1.5 text-[#4B5563] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
+                </td>
               </tr>
             ))}
-            {!clientes.cargando && filtrados.length === 0 && <tr><td colSpan={7} className="px-5 py-8 text-center text-[#4B5563]">{clientes.datos.length === 0 ? "Todavía no hay clientes. Crea uno o importa los socios." : "Ningún cliente coincide con la búsqueda."}</td></tr>}
+            {!clientes.cargando && filtrados.length === 0 && <tr><td colSpan={8} className="px-5 py-8 text-center text-[#4B5563]">{clientes.datos.length === 0 ? "Todavía no hay clientes. Crea uno o importa los socios." : "Ningún cliente coincide con la búsqueda."}</td></tr>}
           </tbody>
         </table>
         {filtrados.length > MAX_FILAS && <p className="px-5 py-3 text-xs text-[#4B5563] border-t border-[#E5E7EB]">Mostrando los primeros {MAX_FILAS} de {filtrados.length}. Afina la búsqueda para ver el resto.</p>}
