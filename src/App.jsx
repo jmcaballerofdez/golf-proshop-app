@@ -1986,24 +1986,96 @@ function SelectorCliente({ clientes, value, onChange }) {
   );
 }
 
-function ModalCliente({ open, onClose, cliente, ventas, tipos }) {
+// Estilos propios de la ficha de cliente (formulario por secciones).
+const ESTILO_MODAL_CLIENTE = `
+  .mc-fondo { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(10,24,38,0.5); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+  .mc-tarjeta { background: #FFFFFF; width: 100%; max-width: 720px; max-height: 92vh; display: flex; flex-direction: column; border-radius: 16px; box-shadow: 0 20px 50px rgba(6,16,28,0.18); animation: modalIn 0.18s ease-out; overflow: hidden; }
+  .mc-cabecera { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 28px 32px 20px; border-bottom: 1px solid #E5E7EB; }
+  .mc-titulo { margin: 0; font-size: 20px; font-weight: 600; color: #111827; line-height: 1.3; }
+  .mc-subtitulo { margin: 4px 0 0; font-size: 13px; color: #6B7280; }
+  .mc-cerrar { color: #6B7280; padding: 6px; border-radius: 8px; line-height: 0; }
+  .mc-cerrar:hover { background: #F3F4F6; color: #111827; }
+  .mc-cuerpo { flex: 1 1 auto; overflow-y: auto; max-height: 80vh; padding: 24px 32px 28px; }
+  .mc-seccion + .mc-seccion { margin-top: 28px; }
+  .mc-seccion-titulo { margin: 0 0 14px; font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #6B7280; }
+  .mc-grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
+  @media (min-width: 640px) { .mc-grid { grid-template-columns: 1fr 1fr; } .mc-ancho { grid-column: span 2; } }
+  .mc-campo { display: block; min-width: 0; }
+  .mc-etiqueta { display: block; margin-bottom: 6px; font-size: 13px !important; font-weight: 500; color: #4B5563; }
+  .mc-input { display: block; width: 100%; height: 44px; padding: 0 12px; border: 1px solid #E5E7EB; border-radius: 8px; background: #FFFFFF; color: #111827; font-size: 15px; outline: none; transition: border-color .15s, box-shadow .15s; }
+  .mc-input:focus, .mc-chips:focus-within { border-color: #2563EB; box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
+  .mc-input.mc-error { border-color: #DC2626; }
+  .mc-input.mc-error:focus { box-shadow: 0 0 0 3px rgba(220,38,38,0.15); }
+  .mc-msg-error { margin: 6px 0 0; font-size: 13px; color: #DC2626; }
+  .mc-msg-aviso { margin: 6px 0 0; font-size: 13px; color: #B45309; }
+  .mc-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 6px 8px; border: 1px solid #E5E7EB; border-radius: 8px; background: #FFFFFF; transition: border-color .15s, box-shadow .15s; }
+  .mc-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px; background: #EFF6FF; color: #1D4ED8; font-size: 13px; font-weight: 500; }
+  .mc-chip button { line-height: 0; padding: 2px; border-radius: 999px; color: #1D4ED8; }
+  .mc-chip button:hover { background: #DBEAFE; }
+  .mc-chips input { flex: 1; min-width: 120px; height: 30px; border: 0; outline: none; padding: 0 4px; font-size: 15px; background: transparent; }
+  .mc-ayuda { margin: 6px 0 0; font-size: 12px; color: #6B7280; }
+  .mc-toggle { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 14px 16px; border: 1px solid #E5E7EB; border-radius: 12px; cursor: pointer; }
+  .mc-toggle + .mc-toggle { margin-top: 10px; }
+  .mc-toggle-texto { font-size: 15px; font-weight: 500; color: #111827; }
+  .mc-toggle-ayuda { margin: 2px 0 0; font-size: 13px; color: #6B7280; }
+  .mc-interruptor { position: relative; flex-shrink: 0; width: 44px; height: 24px; border-radius: 999px; background: #D1D5DB; transition: background .15s; }
+  .mc-interruptor::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 999px; background: #FFFFFF; box-shadow: 0 1px 3px rgba(0,0,0,0.2); transition: transform .15s; }
+  .mc-interruptor.mc-on { background: #2563EB; }
+  .mc-interruptor.mc-on::after { transform: translateX(20px); }
+  .mc-toggle:focus-visible { outline: 2px solid #2563EB; outline-offset: 2px; }
+  .mc-pie { display: flex; justify-content: flex-end; gap: 12px; padding: 16px 32px; border-top: 1px solid #E5E7EB; background: #FFFFFF; }
+  .mc-btn { height: 44px; padding: 0 20px; border-radius: 8px; font-size: 15px; font-weight: 600; transition: background .15s, opacity .15s; }
+  .mc-btn-sec { border: 1px solid #E5E7EB; background: #FFFFFF; color: #111827; }
+  .mc-btn-sec:hover { background: #F3F4F6; }
+  .mc-btn-pri { border: 1px solid #2563EB; background: #2563EB; color: #FFFFFF; }
+  .mc-btn-pri:hover { background: #1D4ED8; }
+  .mc-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  @media (max-width: 639px) { .mc-cabecera { padding: 20px 20px 16px; } .mc-cuerpo { padding: 20px; } .mc-pie { padding: 14px 20px; } }
+  @keyframes modalIn { from { opacity: 0; transform: scale(.97) translateY(4px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+`;
+const NUEVO_TIPO = "__nuevo__";
+
+function ModalCliente({ open, onClose, cliente, ventas, tipos, clientes = [] }) {
   const [f, setF] = useState(CLIENTE_VACIO);
+  const [etiquetas, setEtiquetas] = useState([]);
   const [etqTxt, setEtqTxt] = useState("");
+  const [tipoNuevo, setTipoNuevo] = useState(false);
+  const [errorNombre, setErrorNombre] = useState(false);
   const [guardando, setGuardando] = useState(false);
   useEffect(() => {
     if (!open) return;
     const base = { ...CLIENTE_VACIO, ...(cliente || {}) };
     setF({ ...base, handicap: base.handicap == null ? "" : String(base.handicap) });
-    setEtqTxt(aEtiquetas(base.etiquetas).join(", "));
+    setEtiquetas(aEtiquetas(base.etiquetas));
+    setEtqTxt("");
+    setTipoNuevo(false);
+    setErrorNombre(false);
   }, [open, cliente?.id]);
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [open, onClose]);
   const compras = useMemo(() => (cliente ? ventas.datos.filter((v) => v.clienteId === cliente.id) : []), [cliente, ventas.datos]);
   const totalGastado = compras.reduce((s, v) => s + (Number(v.total) || 0), 0);
+  const nifDuplicado = useMemo(() => {
+    const n = String(f.nif || "").replace(/[\s.-]/g, "").toUpperCase();
+    if (!n) return null;
+    return clientes.find((c) => c.id !== cliente?.id && String(c.nif || "").replace(/[\s.-]/g, "").toUpperCase() === n) || null;
+  }, [f.nif, clientes, cliente?.id]);
   if (!open) return null;
+
+  function anadirEtiqueta() {
+    const nuevas = aEtiquetas(etqTxt).filter((t) => !etiquetas.some((e) => normTxt(e) === normTxt(t)));
+    if (nuevas.length) setEtiquetas([...etiquetas, ...nuevas]);
+    setEtqTxt("");
+  }
   async function guardar() {
-    if (!f.nombre.trim()) { alert("El nombre es obligatorio."); return; }
+    if (!f.nombre.trim()) { setErrorNombre(true); document.getElementById("mc-nombre")?.focus(); return; }
     setGuardando(true);
     try {
-      const datos = limpiarCliente({ ...f, etiquetas: etqTxt });
+      const datos = limpiarCliente({ ...f, etiquetas: [...etiquetas, ...aEtiquetas(etqTxt)] });
       delete datos.origen;
       if (cliente) {
         await updateDoc(docClub(COL_CLIENTES, cliente.id), { ...datos, actualizadoEn: serverTimestamp() });
@@ -2014,63 +2086,157 @@ function ModalCliente({ open, onClose, cliente, ventas, tipos }) {
     } catch (e) { alert("No se pudo guardar el cliente: " + (e?.message || e)); }
     setGuardando(false);
   }
-  const campo = (k, l, props = {}) => <Field label={l}><input className={inputCls} value={f[k] ?? ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...props} /></Field>;
-  const check = (k, l) => (
-    <label className="flex items-center gap-2 text-sm text-[#111827] mb-3 cursor-pointer">
-      <input type="checkbox" checked={!!f[k]} onChange={(e) => setF({ ...f, [k]: e.target.checked })} className="w-4 h-4 accent-[#2563EB]" /> {l}
+
+  const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
+  const campo = (k, l, props = {}, ancho = false) => (
+    <label className={cx("mc-campo", ancho && "mc-ancho")}>
+      <span className="mc-etiqueta">{l}</span>
+      <input className="mc-input" value={f[k] ?? ""} onChange={(e) => set(k, e.target.value)} {...props} />
     </label>
   );
+  const toggle = (k, l, ayuda) => (
+    <div role="switch" aria-checked={!!f[k]} tabIndex={0} className="mc-toggle"
+      onClick={() => set(k, !f[k])}
+      onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); set(k, !f[k]); } }}>
+      <div>
+        <p className="mc-toggle-texto">{l}</p>
+        <p className="mc-toggle-ayuda">{ayuda}</p>
+      </div>
+      <span className={cx("mc-interruptor", f[k] && "mc-on")} />
+    </div>
+  );
+  const seccion = (titulo, children) => (
+    <section className="mc-seccion">
+      <h4 className="mc-seccion-titulo">{titulo}</h4>
+      {children}
+    </section>
+  );
+  const tiposLista = f.tipo && !tipos.includes(f.tipo) ? [...tipos, f.tipo] : tipos;
+
   return (
-    <Modal open={open} onClose={onClose} title={cliente ? `Ficha · ${cliente.nombre || "Cliente"}` : "Nuevo cliente"} wide>
-      {cliente && (
-        <p className="text-xs text-[#4B5563] mb-3">
-          Origen: {cliente.origen || "—"}{cliente.idGolfManager ? ` · ID Golf Manager ${cliente.idGolfManager}` : ""}
-          {cliente.actualizadoEn ? ` · Actualizado ${fechaCorta(cliente.actualizadoEn)}` : ""}
-        </p>
-      )}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
-        <div className="sm:col-span-2">{campo("nombre", "Nombre o razón social *")}</div>
-        {campo("numeroSocio", "Nº de socio")}
-        {campo("nif", "NIF / CIF")}
-        {campo("email", "Email", { type: "email" })}
-        {campo("telefono", "Teléfono", { type: "tel" })}
-        <div className="sm:col-span-2">{campo("direccion", "Dirección")}</div>
-        {campo("cp", "Código postal")}
-        {campo("ciudad", "Ciudad")}
-        {campo("provincia", "Provincia")}
-        {campo("tipo", "Tipo (socio, abonado, cliente…)", { list: "tipos-cliente" })}
-        {campo("handicap", "Hándicap", { inputMode: "decimal" })}
-        {campo("licencia", "Licencia")}
-        <div className="sm:col-span-2">
-          <Field label="Etiquetas (separadas por comas)"><input className={inputCls} value={etqTxt} onChange={(e) => setEtqTxt(e.target.value)} placeholder="p. ej. VIP, juvenil" /></Field>
+    <div className="mc-fondo" onClick={onClose}>
+      <style>{ESTILO_MODAL_CLIENTE}</style>
+      <div className="mc-tarjeta" role="dialog" aria-modal="true" aria-labelledby="mc-titulo" onClick={(e) => e.stopPropagation()}>
+        <div className="mc-cabecera">
+          <div>
+            <h3 id="mc-titulo" className="mc-titulo">{cliente ? "Editar cliente" : "Nuevo cliente"}</h3>
+            <p className="mc-subtitulo">
+              Los campos con * son obligatorios
+              {cliente && <> · Origen: {cliente.origen || "—"}{cliente.idGolfManager ? ` · ID Golf Manager ${cliente.idGolfManager}` : ""}{cliente.actualizadoEn ? ` · Actualizado ${fechaCorta(cliente.actualizadoEn)}` : ""}</>}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="mc-cerrar" aria-label="Cerrar"><X size={20} /></button>
+        </div>
+
+        <div className="mc-cuerpo">
+          {seccion("Datos personales", (
+            <div className="mc-grid">
+              <label className="mc-campo mc-ancho">
+                <span className="mc-etiqueta">Nombre o razón social *</span>
+                <input id="mc-nombre" className={cx("mc-input", errorNombre && "mc-error")} value={f.nombre ?? ""} autoFocus
+                  onChange={(e) => { set("nombre", e.target.value); if (e.target.value.trim()) setErrorNombre(false); }} />
+                {errorNombre && <p className="mc-msg-error">El nombre es obligatorio.</p>}
+              </label>
+              {campo("numeroSocio", "Nº de socio")}
+              <label className="mc-campo">
+                <span className="mc-etiqueta">NIF / CIF</span>
+                <input className="mc-input" value={f.nif ?? ""} onChange={(e) => set("nif", e.target.value)} />
+                {nifDuplicado && <p className="mc-msg-aviso">⚠️ Este NIF ya está en la ficha de {nifDuplicado.nombre || "otro cliente"}{nifDuplicado.numeroSocio ? ` (socio ${nifDuplicado.numeroSocio})` : ""}.</p>}
+              </label>
+            </div>
+          ))}
+
+          {seccion("Contacto", (
+            <div className="mc-grid">
+              {campo("email", "Email", { type: "email" })}
+              {campo("telefono", "Teléfono", { type: "tel" })}
+            </div>
+          ))}
+
+          {seccion("Dirección", (
+            <div className="mc-grid">
+              {campo("direccion", "Dirección", {}, true)}
+              {campo("cp", "Código postal", { inputMode: "numeric" })}
+              {campo("ciudad", "Ciudad")}
+              {campo("provincia", "Provincia")}
+            </div>
+          ))}
+
+          {seccion("Club", (
+            <div className="mc-grid">
+              <label className="mc-campo">
+                <span className="mc-etiqueta">Tipo</span>
+                {tipoNuevo ? (
+                  <input className="mc-input" value={f.tipo ?? ""} autoFocus placeholder="Escribe el nuevo tipo"
+                    onChange={(e) => set("tipo", e.target.value)}
+                    onBlur={() => { if (!String(f.tipo || "").trim()) setTipoNuevo(false); }} />
+                ) : (
+                  <select className="mc-input" value={f.tipo ?? ""}
+                    onChange={(e) => { if (e.target.value === NUEVO_TIPO) { setTipoNuevo(true); set("tipo", ""); } else set("tipo", e.target.value); }}>
+                    <option value="">— Sin tipo —</option>
+                    {tiposLista.map((t) => <option key={t} value={t}>{t}</option>)}
+                    <option value={NUEVO_TIPO}>+ Escribir uno nuevo…</option>
+                  </select>
+                )}
+              </label>
+              {campo("handicap", "Hándicap", { inputMode: "decimal" })}
+              {campo("licencia", "Licencia")}
+              <div className="mc-campo">
+                <label className="mc-etiqueta" htmlFor="mc-etq">Etiquetas</label>
+                <div className="mc-chips" onClick={() => document.getElementById("mc-etq")?.focus()}>
+                  {etiquetas.map((t) => (
+                    <span key={t} className="mc-chip">
+                      {t}
+                      <button type="button" aria-label={`Quitar ${t}`} onClick={(e) => { e.stopPropagation(); setEtiquetas(etiquetas.filter((x) => x !== t)); }}><X size={13} /></button>
+                    </span>
+                  ))}
+                  <input id="mc-etq" value={etqTxt} placeholder={etiquetas.length ? "" : "p. ej. VIP"}
+                    onChange={(e) => setEtqTxt(e.target.value)}
+                    onBlur={() => { if (etqTxt.trim()) anadirEtiqueta(); }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === ",") { e.preventDefault(); anadirEtiqueta(); }
+                      else if (e.key === "Backspace" && !etqTxt && etiquetas.length) setEtiquetas(etiquetas.slice(0, -1));
+                    }} />
+                </div>
+                <p className="mc-ayuda">Pulsa Enter para añadir cada etiqueta.</p>
+              </div>
+            </div>
+          ))}
+
+          {seccion("Preferencias", (
+            <div>
+              {toggle("aceptaComunicaciones", "Acepta comunicaciones comerciales", "Puede recibir ofertas y novedades del Proshop por email o teléfono.")}
+              {toggle("esEmpresa", "Es empresa", "Marca esta opción si el cliente es una sociedad (factura con CIF).")}
+            </div>
+          ))}
+
+          {cliente && seccion("Historial de compras", (
+            <div>
+              <p className="text-sm text-[#4B5563] mb-3">{compras.length} compra{compras.length === 1 ? "" : "s"} · Total gastado <b style={{ color: PRIMARY }}>{euros(totalGastado)}</b></p>
+              <div className="space-y-2">
+                {compras.map((v) => (
+                  <div key={v.id} className="text-sm border border-[#F0F1F3] rounded-lg px-3 py-2">
+                    <div className="flex justify-between gap-2">
+                      <span className="font-medium text-[#111827]">{v.numeroTicket}{v.factura ? ` · Factura ${v.factura.numero}` : ""}</span>
+                      <span className="font-semibold" style={{ color: PRIMARY }}>{euros(v.total)}</span>
+                    </div>
+                    <p className="text-xs text-[#4B5563]">{fechaCorta(v.creadoEn)} · {horaCorta(v.creadoEn)} · {v.metodoPago} · {(v.items || []).map((it) => `${it.cantidad}× ${it.nombre}`).join(", ")}</p>
+                  </div>
+                ))}
+                {compras.length === 0 && <p className="text-sm text-[#4B5563]">Este cliente aún no tiene compras registradas.</p>}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="mc-pie">
+          <button type="button" className="mc-btn mc-btn-sec" onClick={onClose}>Cancelar</button>
+          <button type="button" className="mc-btn mc-btn-pri" onClick={guardar} disabled={guardando}>
+            {guardando ? "Guardando…" : cliente ? "Guardar cambios" : "Crear cliente"}
+          </button>
         </div>
       </div>
-      <datalist id="tipos-cliente">{tipos.map((t) => <option key={t} value={t} />)}</datalist>
-      {check("aceptaComunicaciones", "Acepta comunicaciones comerciales")}
-      {check("esEmpresa", "Es empresa")}
-      <BotonPrimario onClick={guardar} disabled={guardando} icon={Contact}>{guardando ? "Guardando…" : cliente ? "Guardar cambios" : "Crear cliente"}</BotonPrimario>
-
-      {cliente && (
-        <div className="mt-6 pt-5 border-t border-[#E5E7EB]">
-          <div className="flex items-center justify-between mb-3">
-            <p className="font-semibold text-[#111827]">Historial de compras</p>
-            <p className="text-sm text-[#4B5563]">{compras.length} compra{compras.length === 1 ? "" : "s"} · Total gastado <b style={{ color: PRIMARY }}>{euros(totalGastado)}</b></p>
-          </div>
-          <div className="space-y-2 max-h-72 overflow-y-auto">
-            {compras.map((v) => (
-              <div key={v.id} className="text-sm border border-[#F0F1F3] rounded-lg px-3 py-2">
-                <div className="flex justify-between gap-2">
-                  <span className="font-medium text-[#111827]">{v.numeroTicket}{v.factura ? ` · Factura ${v.factura.numero}` : ""}</span>
-                  <span className="font-semibold" style={{ color: PRIMARY }}>{euros(v.total)}</span>
-                </div>
-                <p className="text-xs text-[#4B5563]">{fechaCorta(v.creadoEn)} · {horaCorta(v.creadoEn)} · {v.metodoPago} · {(v.items || []).map((it) => `${it.cantidad}× ${it.nombre}`).join(", ")}</p>
-              </div>
-            ))}
-            {compras.length === 0 && <p className="text-sm text-[#4B5563]">Este cliente aún no tiene compras registradas.</p>}
-          </div>
-        </div>
-      )}
-    </Modal>
+    </div>
   );
 }
 
@@ -2244,7 +2410,7 @@ function Clientes({ clientes, ventas, userRole }) {
         {filtrados.length > MAX_FILAS && <p className="px-5 py-3 text-xs text-[#4B5563] border-t border-[#E5E7EB]">Mostrando los primeros {MAX_FILAS} de {filtrados.length}. Afina la búsqueda para ver el resto.</p>}
       </Tarjeta>
 
-      <ModalCliente open={!!editandoId} onClose={() => setEditandoId(null)} cliente={editando} ventas={ventas} tipos={tipos} />
+      <ModalCliente open={!!editandoId} onClose={() => setEditandoId(null)} cliente={editando} ventas={ventas} tipos={tipos} clientes={clientes.datos} />
     </div>
   );
 }
