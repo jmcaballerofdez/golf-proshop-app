@@ -1627,7 +1627,7 @@ function ModalDatosFiscales({ open, onClose, fiscal }) {
   );
 }
 
-function TPV({ productos, empleados, siguienteTicket }) {
+function TPV({ productos, empleados }) {
   const fiscal = useDatosFiscales();
   const [ultimaVenta, setUltimaVenta] = useState(null);
   const [carrito, setCarrito] = useState([]); // [{producto, cantidad}]
@@ -3176,11 +3176,6 @@ export default function App() {
 
   useSemillas(empleados, categorias);
 
-  const siguienteTicket = useCallback(async () => {
-    // Numeración secuencial simple basada en el nº de ventas existentes.
-    return (ventas.datos.length || 0) + 1001;
-  }, [ventas.datos.length]);
-
   const titulos = {
     panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas",
     fichajes: "Fichajes", productos: "Productos", ofertas: "Ofertas", equipo: "Equipo",
@@ -3216,7 +3211,7 @@ export default function App() {
           {vista === "mi_agenda" && userRole === "superadmin" && <MiAgendaVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "mi_tareas" && userRole === "superadmin" && <MisTareasVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "diario" && userRole === "superadmin" && <DiarioVista db={db} F={MI_AGENDA_F} area="Proshop" ink="#1f2a33" soft="#5C6C62" />}
-          {vista === "ventas" && <TPV productos={productos} empleados={empleados} siguienteTicket={siguienteTicket} />}
+          {vista === "ventas" && <TPV productos={productos} empleados={empleados} />}
           {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} />}
           {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} />}
           {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb />}
