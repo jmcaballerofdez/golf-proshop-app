@@ -1793,6 +1793,12 @@ function TPV({ productos, empleados, clientes, ofertas }) {
     setCarrito((c) => c.filter((l) => l.producto.id !== id));
     setAjustes((a) => { const n = { ...a }; delete n[id]; return n; });
   }
+  // Deja la caja lista para la siguiente venta: ticket vacío y buscador con el cursor.
+  function nuevaVenta() {
+    setUltimaVenta(null); setCarrito([]); setCliente(null); setNotas(""); setBusqueda("");
+    setMetodoPago(METODOS_PAGO[0]); quitarAjustes(); setPestana("ticket");
+    setTimeout(() => document.getElementById("tpv-buscar")?.focus(), 50);
+  }
   function ajustar(id, cambios) { setAjustes((a) => ({ ...a, [id]: { dtoTipo: "porcentaje", ...a[id], ...cambios } })); }
   function quitarAjustes() { setAjustes({}); setDtoTicket({ tipo: "porcentaje", valor: "" }); }
 
@@ -1868,11 +1874,12 @@ function TPV({ productos, empleados, clientes, ofertas }) {
           {ultimaVenta.notas && <p className="text-[#4B5563] mt-1 whitespace-pre-line">Observaciones: <span className="text-[#111827]">{ultimaVenta.notas}</span></p>}
           {ultimaVenta.clienteNombre && <p className="text-[#4B5563] mt-1">Cliente: <b className="text-[#111827]">{ultimaVenta.clienteNombre}</b>{ultimaVenta.numeroSocio ? ` · Socio ${ultimaVenta.numeroSocio}` : ""}</p>}
           <AccionesDocumento venta={ultimaVenta} fiscal={fiscal} emailCliente={clientes.datos.find((c) => c.id === ultimaVenta.clienteId)?.email} />
+          <div className="mt-4 pt-4 border-t border-[#F0F1F3]"><BotonPrimario icon={Plus} onClick={nuevaVenta}>Nueva venta</BotonPrimario></div>
         </div>}
       </Modal>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div className="lg:col-span-2">
-          <input placeholder="Buscar producto…" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} className={cx(inputCls, "mb-4")} />
+          <input id="tpv-buscar" placeholder="Buscar producto…" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} className={cx(inputCls, "mb-4")} />
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
             {disponibles.map((p) => (
               <Tarjeta key={p.id} className="p-4 cursor-pointer group" onClick={() => añadir(p)}>
@@ -1908,6 +1915,9 @@ function TPV({ productos, empleados, clientes, ofertas }) {
               </button>
             ))}
           </div>
+          {(lineas.length > 0 || cliente || notas) && (
+            <button onClick={() => confirm("¿Vaciar el ticket y empezar una venta nueva?") && nuevaVenta()} className="flex items-center gap-1.5 text-xs text-[#4B5563] hover:text-[#E2685C] mb-3"><Plus size={13} /> Nueva venta (vaciar ticket)</button>
+          )}
           {pestana === "ajustes" ? (
             <AjustesCaja lineas={lineas} ajustes={ajustes} ajustar={ajustar} dtoTicket={dtoTicket} setDtoTicket={setDtoTicket} descuentoTicket={descuentoTicket} quitarAjustes={quitarAjustes} hayAjustes={hayAjustes} />
           ) : (<>
