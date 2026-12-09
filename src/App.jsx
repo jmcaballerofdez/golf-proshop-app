@@ -107,6 +107,8 @@ const CATEGORIAS_INICIALES = ["Palos", "Bolas", "Guantes", "Ropa", "Calzado", "A
 
 const IVA_DEFECTO = 21;
 const METODOS_PAGO = ["Efectivo", "Tarjeta", "Bizum", "Transferencia", "Bono/Socio"];
+// Venta fiada: se deja a deber en la ficha del cliente y se cobra más tarde.
+const PENDIENTE_PAGO = "Pendiente de pago";
 
 // ─── Utilidades ─────────────────────────────────────────────────────
 function cx(...args) { return args.filter(Boolean).join(" "); }
@@ -584,6 +586,7 @@ const NAV_GROUPS = [
     { id: "ventas", label: "Ventas (TPV)", Icon: ShoppingCart },
     { id: "caja", label: "Caja diaria", Icon: Banknote },
     { id: "historial", label: "Historial de ventas", Icon: Receipt },
+    { id: "pendientes", label: "Pendientes de pago", Icon: Wallet },
     { id: "clientes", label: "Clientes", Icon: Contact },
     { id: "fichajes", label: "Fichajes", Icon: Clock },
   ]},
@@ -1067,7 +1070,7 @@ function ResumenDiferencia({ diferencia }) {
 
 const nombreMetodo = (m) => (m === "Efectivo" ? "Metálico" : m);
 // Tarjetas con lo vendido en cada forma de pago (metálico, tarjeta, Bizum, transferencia…).
-function DesglosePago({ desglose, total, numVentas }) {
+function DesglosePago({ desglose, total, numVentas, pendiente = 0, numPendientes = 0 }) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
       {Object.entries(desglose).map(([m, v]) => (
@@ -1077,9 +1080,15 @@ function DesglosePago({ desglose, total, numVentas }) {
         </div>
       ))}
       <div className="rounded-xl p-3.5" style={{ background: `${PRIMARY}12` }}>
-        <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Total del día · {numVentas} ventas</p>
+        <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Total cobrado hoy · {numVentas} cobros</p>
         <p className="text-base font-semibold" style={{ color: PRIMARY }}>{euros(total)}</p>
       </div>
+      {numPendientes > 0 && (
+        <div className="rounded-xl p-3.5 bg-[#FEF3C7]">
+          <p className="text-[11px] font-semibold text-[#92400E] mb-1">Fiado hoy (pendiente) · {numPendientes}</p>
+          <p className="text-base font-semibold text-[#92400E]">{euros(pendiente)}</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -1090,16 +1099,20 @@ function Caja({ caja, ventas, empleados }) {
   const hoyId = fechaId();
   const cajaHoy = caja.datos.find((c) => c.fecha === hoyId);
   const ventasHoy = ventas.datos.filter((v) => esHoy(v.creadoEn));
-  const porMetodo = (metodo) => ventasHoy.filter((v) => v.metodoPago === metodo).reduce((s, v) => s + (v.total || 0), 0);
+  // Lo cobrado hoy: ventas pagadas hoy + ventas pendientes de otros días que se han cobrado hoy.
+  const cobrosHoy = ventas.datos.filter((v) => !v.pendiente && v.metodoPago !== PENDIENTE_PAGO && esHoy(v.pagadoEn || v.creadoEn));
+  const pendientesHoy = ventasHoy.filter((v) => v.pendiente);
+  const totalPendienteHoy = pendientesHoy.reduce((s, v) => s + (v.total || 0), 0);
+  const porMetodo = (metodo) => cobrosHoy.filter((v) => v.metodoPago === metodo).reduce((s, v) => s + (v.total || 0), 0);
   const ventasEfectivo = porMetodo("Efectivo");
   const ventasTarjeta = porMetodo("Tarjeta");
   const ventasBono = porMetodo("Bono/Socio");
   const ventasBizum = porMetodo("Bizum");
   const ventasTransferencia = porMetodo("Transferencia");
   // Desglose por forma de pago (incluye cualquier método antiguo que no esté en la lista).
-  const metodosHoy = [...new Set([...METODOS_PAGO, ...ventasHoy.map((v) => v.metodoPago).filter(Boolean)])];
+  const metodosHoy = [...new Set([...METODOS_PAGO, ...cobrosHoy.map((v) => v.metodoPago).filter(Boolean)])];
   const desglosePago = Object.fromEntries(metodosHoy.map((m) => [m, porMetodo(m)]));
-  const totalVentas = ventasHoy.reduce((s, v) => s + (v.total || 0), 0);
+  const totalVentas = cobrosHoy.reduce((s, v) => s + (v.total || 0), 0);
   const efectivoEsperado = (cajaHoy?.fondoInicial || 0) + ventasEfectivo;
 
   async function abrirCaja({ empleado, importe, notas }) {
@@ -1118,7 +1131,7 @@ function Caja({ caja, ventas, empleados }) {
       empleadoCierreId: empleado.id, empleadoCierreNombre: empleado.nombre,
       horaCierre: serverTimestamp(), notasCierre: notas,
       efectivoContado: importe, efectivoEsperado, diferencia,
-      ventasEfectivo, ventasTarjeta, ventasBono, ventasBizum, ventasTransferencia, desglosePago, totalVentas,
+      ventasEfectivo, ventasTarjeta, ventasBono, ventasBizum, ventasTransferencia, desglosePago, totalVentas, totalPendienteHoy,
     });
     setModal(null);
   }
@@ -1154,7 +1167,7 @@ function Caja({ caja, ventas, empleados }) {
             </div>
             <BotonPrimario icon={Lock} onClick={() => setModal("cierre")}>Cerrar caja</BotonPrimario>
           </div>
-          <DesglosePago desglose={desglosePago} total={totalVentas} numVentas={ventasHoy.length} />
+          <DesglosePago desglose={desglosePago} total={totalVentas} numVentas={cobrosHoy.length} pendiente={totalPendienteHoy} numPendientes={pendientesHoy.length} />
           <div className="mt-3 bg-[#F3F4F6] rounded-xl p-3.5 flex items-center justify-between">
             <p className="text-sm font-semibold text-[#4B5563]">Efectivo esperado en caja (fondo + metálico)</p>
             <p className="text-base font-semibold" style={{ color: PRIMARY }}>{euros(efectivoEsperado)}</p>
@@ -1188,7 +1201,7 @@ function Caja({ caja, ventas, empleados }) {
             </div>
           </div>
           <ResumenDiferencia diferencia={cajaHoy.diferencia || 0} />
-          <div className="mt-4"><DesglosePago desglose={desglosePago} total={totalVentas} numVentas={ventasHoy.length} /></div>
+          <div className="mt-4"><DesglosePago desglose={desglosePago} total={totalVentas} numVentas={cobrosHoy.length} pendiente={totalPendienteHoy} numPendientes={pendientesHoy.length} /></div>
           {cajaHoy.notasCierre && <p className="text-sm text-[#4B5563] mt-3">Notas: {cajaHoy.notasCierre}</p>}
         </Tarjeta>
       )}
@@ -1797,6 +1810,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
 
   async function cobrar() {
     if (lineas.length === 0 || guardando) return;
+    if (metodoPago === PENDIENTE_PAGO && !cliente) { alert("Para dejar una venta pendiente de pago, elige primero el cliente."); return; }
     setGuardando(true);
     const empleado = empleados.datos.find((e) => e.id === empleadoId);
     let numeroTicket;
@@ -1806,6 +1820,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
       numeroTicket, tipoDoc: "factura_simplificada",
       empleadoId, empleadoNombre: empleado?.nombre || "—",
       metodoPago,
+      ...(metodoPago === PENDIENTE_PAGO ? { pendiente: true } : {}),
       ...(cliente ? { clienteId: cliente.id, clienteNombre: cliente.nombre || "", numeroSocio: cliente.numeroSocio || "" } : {}),
       baseImponibleTotal, cuotaIVATotal, total,
       ...(notas.trim() ? { notas: notas.trim() } : {}),
@@ -1849,6 +1864,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
       <Modal open={!!ultimaVenta} onClose={() => setUltimaVenta(null)} title={ultimaVenta ? `✅ Venta cobrada · ${ultimaVenta.numeroTicket}` : ""}>
         {ultimaVenta && <div className="text-sm">
           <p className="text-[#4B5563]">Total <b className="text-[#111827]">{euros(ultimaVenta.total)}</b> · {ultimaVenta.metodoPago}</p>
+          {ultimaVenta.pendiente && <p className="mt-1"><Badge tone="ambar">Pendiente de pago</Badge></p>}
           {ultimaVenta.notas && <p className="text-[#4B5563] mt-1 whitespace-pre-line">Observaciones: <span className="text-[#111827]">{ultimaVenta.notas}</span></p>}
           {ultimaVenta.clienteNombre && <p className="text-[#4B5563] mt-1">Cliente: <b className="text-[#111827]">{ultimaVenta.clienteNombre}</b>{ultimaVenta.numeroSocio ? ` · Socio ${ultimaVenta.numeroSocio}` : ""}</p>}
           <AccionesDocumento venta={ultimaVenta} fiscal={fiscal} emailCliente={clientes.datos.find((c) => c.id === ultimaVenta.clienteId)?.email} />
@@ -1933,7 +1949,9 @@ function TPV({ productos, empleados, clientes, ofertas }) {
           <Field label="Método de pago">
             <select className={inputCls} value={metodoPago} onChange={(e) => setMetodoPago(e.target.value)}>
               {METODOS_PAGO.map((m) => <option key={m}>{m}</option>)}
+              <option value={PENDIENTE_PAGO}>{PENDIENTE_PAGO} (fiado al cliente)</option>
             </select>
+            {metodoPago === PENDIENTE_PAGO && <p className={cx("text-xs mt-1.5", cliente ? "text-[#92400E]" : "text-[#C64B3F]")}>{cliente ? `Quedará a deber en la ficha de ${cliente.nombre || "este cliente"}.` : "Elige un cliente: la venta se apunta en su ficha."}</p>}
           </Field>
 
           <div className="rounded-xl p-3.5 mt-3 space-y-1" style={{ background: "#F0F1F3" }}>
@@ -1944,7 +1962,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
           </div>
 
           <div className="mt-4">
-            <BotonPrimario icon={Receipt} onClick={cobrar} disabled={lineas.length === 0 || guardando}>{guardando ? "Guardando…" : "Cobrar y guardar ticket"}</BotonPrimario>
+            <BotonPrimario icon={Receipt} onClick={cobrar} disabled={lineas.length === 0 || guardando}>{guardando ? "Guardando…" : metodoPago === PENDIENTE_PAGO ? "Guardar como pendiente de pago" : "Cobrar y guardar ticket"}</BotonPrimario>
           </div>
         </Tarjeta>
       </div>
@@ -1955,6 +1973,80 @@ function TPV({ productos, empleados, clientes, ofertas }) {
 // ════════════════════════════════════════════════════════════════════
 // HISTORIAL DE VENTAS
 // ════════════════════════════════════════════════════════════════════
+// Cobrar más tarde una venta que se dejó pendiente de pago.
+function SaldarPendiente({ venta }) {
+  const [metodo, setMetodo] = useState(METODOS_PAGO[0]);
+  const [guardando, setGuardando] = useState(false);
+  if (!venta.pendiente) return null;
+  async function saldar() {
+    if (!confirm(`¿Marcar como pagada la venta ${venta.numeroTicket} (${euros(venta.total)}) en ${nombreMetodo(metodo)}?`)) return;
+    setGuardando(true);
+    try { await actualizarDoc("proshop_ventas", venta.id, { pendiente: false, metodoPago: metodo, pagadoEn: serverTimestamp(), fueFiada: true }); }
+    catch (e) { alert("No se pudo guardar el pago. Revisa la conexión."); }
+    setGuardando(false);
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 mt-2">
+      <Badge tone="ambar">Pendiente de pago</Badge>
+      <select className="border border-[#E5E7EB] rounded-lg px-2 py-1 text-sm bg-white" value={metodo} onChange={(e) => setMetodo(e.target.value)}>
+        {METODOS_PAGO.map((m) => <option key={m} value={m}>{nombreMetodo(m)}</option>)}
+      </select>
+      <button onClick={saldar} disabled={guardando} className="px-3 py-1 rounded-lg text-sm font-medium text-white disabled:opacity-50" style={{ background: PRIMARY }}>{guardando ? "Guardando…" : "Marcar como pagada"}</button>
+    </div>
+  );
+}
+
+// Pestaña con todas las ventas que se han dejado pendientes de pago, agrupadas por cliente.
+function VentasPendientes({ ventas }) {
+  const [filtro, setFiltro] = useState("");
+  const pendientes = ventas.datos.filter((v) => v.pendiente);
+  const t = normTxt(filtro);
+  const visibles = pendientes.filter((v) => !t || normTxt(v.clienteNombre).includes(t) || normTxt(v.numeroSocio).includes(t) || normTxt(v.numeroTicket).includes(t));
+  const grupos = Object.values(visibles.reduce((g, v) => {
+    const k = v.clienteId || "sin";
+    (g[k] = g[k] || { nombre: v.clienteNombre || "Sin cliente", socio: v.numeroSocio, ventas: [], total: 0 });
+    g[k].ventas.push(v); g[k].total += Number(v.total) || 0; return g;
+  }, {})).sort((a, b) => b.total - a.total);
+  const total = pendientes.reduce((s, v) => s + (Number(v.total) || 0), 0);
+  return (
+    <div>
+      <Cabecera titulo="Pendientes de pago" subtitulo="Ventas fiadas a clientes que aún no se han cobrado." />
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-5">
+        <TarjetaStat titulo="Total pendiente" valor={euros(total)} Icon={Wallet} tintClass="bg-[#FEF3C7] text-[#92400E]" />
+        <TarjetaStat titulo="Ventas pendientes" valor={pendientes.length} Icon={Receipt} />
+        <TarjetaStat titulo="Clientes que deben" valor={new Set(pendientes.map((v) => v.clienteId || "sin")).size} Icon={Contact} />
+      </div>
+      <div className="relative mb-4">
+        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+        <input className={cx(inputCls, "pl-9")} placeholder="Buscar por cliente, nº de socio o ticket" value={filtro} onChange={(e) => setFiltro(e.target.value)} />
+      </div>
+      <div className="space-y-4">
+        {grupos.map((g) => (
+          <Tarjeta key={g.nombre + (g.socio || "")} className="p-5">
+            <div className="flex justify-between gap-2 mb-3">
+              <p className="font-semibold text-[#111827]">{g.nombre}{g.socio ? <span className="text-sm font-normal text-[#4B5563]"> · Socio {g.socio}</span> : null}</p>
+              <p className="font-bold text-[#92400E]">{euros(g.total)}</p>
+            </div>
+            <div className="space-y-2">
+              {g.ventas.map((v) => (
+                <div key={v.id} className="text-sm border border-[#FDE68A] bg-[#FFFBEB] rounded-lg px-3 py-2">
+                  <div className="flex justify-between gap-2">
+                    <span className="font-medium text-[#111827]">{v.numeroTicket} · {fechaCorta(v.creadoEn)} · {v.empleadoNombre}</span>
+                    <span className="font-semibold text-[#92400E]">{euros(v.total)}</span>
+                  </div>
+                  <p className="text-xs text-[#4B5563]">{(v.items || []).map((it) => `${it.cantidad}× ${it.nombre}`).join(", ")}{v.notas ? ` · ${v.notas}` : ""}</p>
+                  <SaldarPendiente venta={v} />
+                </div>
+              ))}
+            </div>
+          </Tarjeta>
+        ))}
+        {grupos.length === 0 && <Tarjeta className="p-8 text-center text-sm text-[#4B5563]">{pendientes.length ? "Ninguna venta pendiente coincide con la búsqueda." : "No hay ventas pendientes de pago. 🎉"}</Tarjeta>}
+      </div>
+    </div>
+  );
+}
+
 // Observaciones de una venta ya cobrada: se pueden ver y corregir desde el historial.
 function NotasVenta({ venta }) {
   const [texto, setTexto] = useState(venta.notas || "");
@@ -2067,6 +2159,8 @@ function HistorialVentas({ ventas, userRole, clientes }) {
               <div className="flex justify-between text-[#4B5563]"><span>IVA</span><span>{euros(abierta.cuotaIVATotal)}</span></div>
               <div className="flex justify-between font-semibold" style={{ color: PRIMARY }}><span>Total</span><span>{euros(abierta.total)}</span></div>
             </div>
+            <SaldarPendiente venta={abierta} />
+            {abierta.fueFiada && <p className="text-xs text-[#4B5563] mt-2">Se dejó pendiente y se cobró el {fechaCorta(abierta.pagadoEn)}.</p>}
             <NotasVenta venta={abierta} />
             {abierta.factura && <p className="text-xs text-[#2E7D4F] mt-3">Facturado a {abierta.factura.cliente?.nombre} ({abierta.factura.cliente?.nif}) · factura {abierta.factura.numero}</p>}
             <AccionesDocumento venta={abierta} fiscal={fiscal} emailCliente={clientes.datos.find((c) => c.id === abierta.clienteId)?.email} />
@@ -2255,6 +2349,8 @@ function ModalCliente({ open, onClose, cliente, ventas, tipos, clientes = [] }) 
   }, [open, onClose]);
   const compras = useMemo(() => (cliente ? ventas.datos.filter((v) => v.clienteId === cliente.id) : []), [cliente, ventas.datos]);
   const totalGastado = compras.reduce((s, v) => s + (Number(v.total) || 0), 0);
+  const pendientes = compras.filter((v) => v.pendiente);
+  const totalPendiente = pendientes.reduce((s, v) => s + (Number(v.total) || 0), 0);
   const nifDuplicado = useMemo(() => {
     const n = String(f.nif || "").replace(/[\s.-]/g, "").toUpperCase();
     if (!n) return null;
@@ -2403,6 +2499,24 @@ function ModalCliente({ open, onClose, cliente, ventas, tipos, clientes = [] }) 
             <div>
               {toggle("aceptaComunicaciones", "Acepta comunicaciones comerciales", "Puede recibir ofertas y novedades del Proshop por email o teléfono.")}
               {toggle("esEmpresa", "Es empresa", "Marca esta opción si el cliente es una sociedad (factura con CIF).")}
+            </div>
+          ))}
+
+          {cliente && pendientes.length > 0 && seccion("Pendiente de pago", (
+            <div>
+              <p className="text-sm text-[#92400E] mb-3">Debe <b>{euros(totalPendiente)}</b> en {pendientes.length} venta{pendientes.length === 1 ? "" : "s"}.</p>
+              <div className="space-y-2">
+                {pendientes.map((v) => (
+                  <div key={v.id} className="text-sm border border-[#FDE68A] bg-[#FFFBEB] rounded-lg px-3 py-2">
+                    <div className="flex justify-between gap-2">
+                      <span className="font-medium text-[#111827]">{v.numeroTicket} · {fechaCorta(v.creadoEn)}</span>
+                      <span className="font-semibold text-[#92400E]">{euros(v.total)}</span>
+                    </div>
+                    <p className="text-xs text-[#4B5563]">{(v.items || []).map((it) => `${it.cantidad}× ${it.nombre}`).join(", ")}{v.notas ? ` · ${v.notas}` : ""}</p>
+                    <SaldarPendiente venta={v} />
+                  </div>
+                ))}
+              </div>
             </div>
           ))}
 
@@ -4025,7 +4139,7 @@ export default function App() {
   useSemillas(empleados, categorias);
 
   const titulos = {
-    panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas",
+    panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas", pendientes: "Pendientes de pago",
     fichajes: "Fichajes", productos: "Productos", ofertas: "Ofertas", equipo: "Equipo",
     ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", clientes: "Clientes", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
   };
@@ -4062,6 +4176,7 @@ export default function App() {
           {vista === "ventas" && <TPV productos={productos} empleados={empleados} clientes={clientes} ofertas={ofertas} />}
           {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} />}
           {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} />}
+          {vista === "pendientes" && <VentasPendientes ventas={ventas} />}
           {vista === "clientes" && <Clientes clientes={clientes} ventas={ventas} userRole={userRole} />}
           {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb />}
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
