@@ -411,6 +411,48 @@ function calcularLinea(precioSinIVA, iva, cantidad) {
   return { baseImponible: base, cuotaIVA: cuota, subtotal: base + cuota };
 }
 
+// ─── Precio de un producto con campaña (punto de enganche) ───────────
+// De momento devuelve el precio normal. Cuando el motor de descuentos por
+// campaña esté listo, esta función será la que lo llame: así la caja aplica
+// primero la campaña y después los ajustes manuales del cajero.
+function precioCampanaSinIVA(producto) {
+  return Number(producto?.precioVentaSinIVA) || 0;
+}
+
+// ─── Ajustes manuales en caja (precio y descuentos) ──────────────────
+// ajuste de línea: { precioPVP?: número (precio unidad con IVA), dtoTipo: "porcentaje"|"importe", dtoValor }
+// descuento de ticket: { tipo: "porcentaje"|"importe", valor }
+// Los importes en € se entienden con IVA incluido, que es lo que ve el cliente.
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+function descuentoManual(importe, tipo, valor) {
+  const v = Number(valor) || 0;
+  if (v <= 0 || importe <= 0) return 0;
+  const d = tipo === "importe" ? v : importe * Math.min(v, 100) / 100;
+  return Math.min(importe, d);
+}
+function calcularTicketConAjustes(carrito, ajustes, dtoTicket, precioSinIVADe = precioCampanaSinIVA) {
+  const lineas = carrito.map((l) => {
+    const iva = Number(l.producto.porcentajeIVA) || 0;
+    const aj = ajustes[l.producto.id] || {};
+    const pvpOriginal = precioSinIVADe(l.producto) * (1 + iva / 100);
+    const precioModificado = aj.precioPVP !== undefined && aj.precioPVP !== "" && !isNaN(Number(aj.precioPVP));
+    const pvpUnidad = precioModificado ? Math.max(0, Number(aj.precioPVP)) : pvpOriginal;
+    const bruto = pvpUnidad * l.cantidad;
+    const descuentoLinea = descuentoManual(bruto, aj.dtoTipo, aj.dtoValor);
+    return { ...l, iva, pvpOriginal, pvpUnidad, precioModificado, descuentoLinea, importe: bruto - descuentoLinea };
+  });
+  const totalAntesTicket = lineas.reduce((s, l) => s + l.importe, 0);
+  const descuentoTicket = descuentoManual(totalAntesTicket, dtoTicket?.tipo, dtoTicket?.valor);
+  const factor = totalAntesTicket > 0 ? (totalAntesTicket - descuentoTicket) / totalAntesTicket : 1;
+  const conTotales = lineas.map((l) => {
+    const subtotal = l.importe * factor;
+    const baseImponible = subtotal / (1 + l.iva / 100);
+    const descuentoTotalLinea = l.pvpOriginal * l.cantidad - subtotal;
+    return { ...l, subtotal, baseImponible, cuotaIVA: subtotal - baseImponible, descuentoTicketLinea: l.importe - subtotal, descuentoTotalLinea, ajustada: l.precioModificado || l.descuentoLinea > 0 || l.importe - subtotal > 0.0001 };
+  });
+  return { lineas: conTotales, descuentoTicket, totalAntesTicket };
+}
+
 // ════════════════════════════════════════════════════════════════════
 // AUTENTICACIÓN — pantallas
 // ════════════════════════════════════════════════════════════════════
@@ -1465,9 +1507,11 @@ function abrirDocumento(html) {
 function emisorHTML(f) {
   return `<b>${escH(f.titular)}</b><br>NIF ${escH(f.nif || "—")}<br>${escH(f.direccion)}${f.direccion ? "<br>" : ""}${escH([f.cp, f.ciudad].filter(Boolean).join(" "))}${f.telefono ? "<br>Tel. " + escH(f.telefono) : ""}`;
 }
+// Ahorro total de un ticket: ofertas de campaña + ajustes manuales en caja.
+const ahorroTicket = (v) => (v.items || []).reduce((s, it) => s + (Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0), 0);
 function htmlTicket(v, f) {
   const d = fechaVenta(v);
-  const lineas = (v.items || []).map((it) => `<tr><td>${it.cantidad}</td><td>${escH(it.nombre)}</td><td class="n">${eurH(it.subtotal)}</td></tr>`).join("");
+  const lineas = (v.items || []).map((it) => `<tr><td>${it.cantidad}</td><td>${escH(it.nombre)}${(Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0) > 0.004 ? `<br><small>Dto. -${eurH((Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0))}</small>` : ""}</td><td class="n">${eurH(it.subtotal)}</td></tr>`).join("");
   const iva = desgloseIVA(v).map(([t, x]) => `<tr><td>IVA ${t}%</td><td class="n">${eurH(x.base)}</td><td class="n">${eurH(x.cuota)}</td></tr>`).join("");
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ticket ${escH(v.numeroTicket)}</title><style>
   @page{size:80mm auto;margin:3mm}body{font-family:"Courier New",monospace;font-size:12px;color:#111;width:74mm;margin:0 auto;padding:6px}
@@ -1478,7 +1522,7 @@ function htmlTicket(v, f) {
   <div class="c"><h1>${escH(f.nombreComercial)}</h1><div class="sub">Proshop · Golf Ciudad Real</div><div style="margin-top:6px;font-size:11px">${emisorHTML(f)}</div></div><hr>
   <div class="c"><b>FACTURA SIMPLIFICADA</b><br>Nº ${escH(v.numeroTicket)}<br>${d.toLocaleDateString("es-ES")} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</div><hr>
   <table><tr><td><b>Ud</b></td><td><b>Artículo</b></td><td class="n"><b>Importe</b></td></tr>${lineas}</table><hr>
-  <table><tr class="tot"><td>TOTAL</td><td class="n">${eurH(v.total)}</td></tr></table><div style="font-size:10px">IVA incluido</div><hr>
+  ${ahorroTicket(v) > 0.004 ? `<table><tr><td>Descuentos aplicados</td><td class="n">-${eurH(ahorroTicket(v))}</td></tr></table>` : ""}<table><tr class="tot"><td>TOTAL</td><td class="n">${eurH(v.total)}</td></tr></table><div style="font-size:10px">IVA incluido</div><hr>
   <table><tr><td><b>Tipo</b></td><td class="n"><b>Base</b></td><td class="n"><b>Cuota</b></td></tr>${iva}</table><hr>
   <div>Forma de pago: ${escH(v.metodoPago)}</div><div>Le atendió: ${escH(v.empleadoNombre || "—")}</div>
   ${v.factura ? `<hr><div class="c"><b>Sustituida por la factura ${escH(v.factura.numero)}</b></div>` : ""}
@@ -1645,6 +1689,54 @@ function ModalDatosFiscales({ open, onClose, fiscal }) {
   );
 }
 
+// Pestaña "Precio y descuentos" de la caja: ajustes manuales por línea y al ticket entero.
+function AjustesCaja({ lineas, ajustes, ajustar, dtoTicket, setDtoTicket, descuentoTicket, quitarAjustes, hayAjustes }) {
+  const inputPeq = "w-full border border-[#E5E7EB] rounded-lg px-2.5 py-1.5 text-sm text-[#111827] bg-white focus:outline-none focus:border-[#2563EB]";
+  if (lineas.length === 0) return <p className="text-sm text-[#4B5563] mb-4">Añade productos al ticket para poder cambiar precios o aplicar descuentos.</p>;
+  return (
+    <div className="mb-2">
+      <div className="space-y-3 mb-4 max-h-80 overflow-y-auto pr-1">
+        {lineas.map((l) => {
+          const aj = ajustes[l.producto.id] || {};
+          return (
+            <div key={l.producto.id} className="pb-3 border-b border-[#F0F1F3] last:border-0">
+              <div className="flex justify-between gap-2 text-sm">
+                <p className="truncate font-medium text-[#111827]">{l.cantidad} × {l.producto.nombre}</p>
+                <p className="font-semibold text-[#111827] whitespace-nowrap">{euros(l.importe)}</p>
+              </div>
+              <p className="text-xs text-[#4B5563] mb-2">Precio de venta: {euros(l.pvpOriginal)} / ud.{l.precio?.campana && <span className="text-[#C64B3F]"> (ya con {l.precio.campana.nombre || "oferta"})</span>}</p>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="text-xs text-[#4B5563]">Precio / ud. (IVA incl.)
+                  <input type="number" min="0" step="0.01" inputMode="decimal" className={cx(inputPeq, "mt-1")} placeholder={l.pvpOriginal.toFixed(2)} value={aj.precioPVP ?? ""} onChange={(e) => ajustar(l.producto.id, { precioPVP: e.target.value })} />
+                </label>
+                <label className="text-xs text-[#4B5563]">Descuento
+                  <div className="flex gap-1 mt-1">
+                    <input type="number" min="0" step="0.01" inputMode="decimal" className={inputPeq} placeholder="0" value={aj.dtoValor ?? ""} onChange={(e) => ajustar(l.producto.id, { dtoValor: e.target.value })} />
+                    <select className={cx(inputPeq, "w-14 px-1")} value={aj.dtoTipo || "porcentaje"} onChange={(e) => ajustar(l.producto.id, { dtoTipo: e.target.value })}>
+                      <option value="porcentaje">%</option><option value="importe">€</option>
+                    </select>
+                  </div>
+                </label>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="rounded-xl border border-[#E5E7EB] p-3 mb-3">
+        <p className="text-sm font-medium text-[#111827] mb-1.5">Descuento a todo el ticket</p>
+        <div className="flex gap-1">
+          <input type="number" min="0" step="0.01" inputMode="decimal" className={inputPeq} placeholder="0" value={dtoTicket.valor} onChange={(e) => setDtoTicket({ ...dtoTicket, valor: e.target.value })} />
+          <select className={cx(inputPeq, "w-14 px-1")} value={dtoTicket.tipo} onChange={(e) => setDtoTicket({ ...dtoTicket, tipo: e.target.value })}>
+            <option value="porcentaje">%</option><option value="importe">€</option>
+          </select>
+        </div>
+        {descuentoTicket > 0 && <p className="text-xs mt-1.5" style={{ color: PRIMARY }}>Se descuentan {euros(descuentoTicket)} repartidos entre las líneas.</p>}
+      </div>
+      {hayAjustes && <button onClick={quitarAjustes} className="text-xs text-[#4B5563] hover:text-[#E2685C] underline">Quitar todos los ajustes</button>}
+    </div>
+  );
+}
+
 function TPV({ productos, empleados, clientes, ofertas }) {
   const fiscal = useDatosFiscales();
   const [ultimaVenta, setUltimaVenta] = useState(null);
@@ -1654,6 +1746,9 @@ function TPV({ productos, empleados, clientes, ofertas }) {
   const [busqueda, setBusqueda] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [cliente, setCliente] = useState(null);
+  const [pestana, setPestana] = useState("ticket"); // "ticket" | "ajustes"
+  const [ajustes, setAjustes] = useState({}); // { [productoId]: { precioPVP, dtoTipo, dtoValor } }
+  const [dtoTicket, setDtoTicket] = useState({ tipo: "porcentaje", valor: "" });
 
   const disponibles = productos.datos.filter((p) => p.activo !== false && p.nombre.toLowerCase().includes(busqueda.toLowerCase()));
 
@@ -1667,16 +1762,21 @@ function TPV({ productos, empleados, clientes, ofertas }) {
   function cambiarCantidad(id, delta) {
     setCarrito((c) => c.map((l) => l.producto.id === id ? { ...l, cantidad: Math.max(1, l.cantidad + delta) } : l).filter((l) => l.cantidad > 0));
   }
-  function quitar(id) { setCarrito((c) => c.filter((l) => l.producto.id !== id)); }
+  function quitar(id) {
+    setCarrito((c) => c.filter((l) => l.producto.id !== id));
+    setAjustes((a) => { const n = { ...a }; delete n[id]; return n; });
+  }
+  function ajustar(id, cambios) { setAjustes((a) => ({ ...a, [id]: { dtoTipo: "porcentaje", ...a[id], ...cambios } })); }
+  function quitarAjustes() { setAjustes({}); setDtoTicket({ tipo: "porcentaje", valor: "" }); }
 
   // Precio vigente de cada producto según las campañas de oferta en vigor hoy.
   const campanas = ofertas?.datos || [];
   const precioDe = (p) => precioVigente(p, campanas, new Date());
-  const lineas = carrito.map((l) => {
-    const precio = precioDe(l.producto);
-    const { baseImponible, cuotaIVA, subtotal } = calcularLinea(precio.precioSinIVA, l.producto.porcentajeIVA, l.cantidad);
-    return { ...l, precio, baseImponible, cuotaIVA, subtotal };
-  });
+  // Primero la campaña; encima, los ajustes manuales del cajero (pestaña "Precio y descuentos").
+  const { lineas, descuentoTicket } = calcularTicketConAjustes(
+    carrito.map((l) => ({ ...l, precio: precioDe(l.producto) })), ajustes, dtoTicket, (p) => precioDe(p).precioSinIVA);
+  const ahorroTotal = lineas.reduce((s, l) => s + l.descuentoTotalLinea, 0);
+  const hayAjustes = lineas.some((l) => l.ajustada);
   const baseImponibleTotal = lineas.reduce((s, l) => s + l.baseImponible, 0);
   const cuotaIVATotal = lineas.reduce((s, l) => s + l.cuotaIVA, 0);
   const total = baseImponibleTotal + cuotaIVATotal;
@@ -1694,11 +1794,24 @@ function TPV({ productos, empleados, clientes, ofertas }) {
       metodoPago,
       ...(cliente ? { clienteId: cliente.id, clienteNombre: cliente.nombre || "", numeroSocio: cliente.numeroSocio || "" } : {}),
       baseImponibleTotal, cuotaIVATotal, total,
+      ...(hayAjustes ? {
+        descuentoTotal: r2(ahorroTotal),
+        ...(descuentoTicket > 0 ? { descuentoTicket: { tipo: dtoTicket.tipo, valor: Number(dtoTicket.valor) || 0, importe: r2(descuentoTicket) } } : {}),
+      } : {}),
       items: lineas.map((l) => ({
         productoId: l.producto.id, nombre: l.producto.nombre, cantidad: l.cantidad,
-        precioUnitarioSinIVA: l.precio.precioSinIVA, porcentajeIVA: l.producto.porcentajeIVA,
+        precioUnitarioSinIVA: l.baseImponible / l.cantidad, porcentajeIVA: l.producto.porcentajeIVA,
         baseImponible: l.baseImponible, cuotaIVA: l.cuotaIVA, subtotal: l.subtotal,
         ...(l.precio.campana ? { precioOriginalSinIVA: l.precio.precioOriginalSinIVA, campanaId: l.precio.campana.id, campanaNombre: l.precio.campana.nombre || "Oferta", descuentoConIVA: l.precio.ahorroConIVA * l.cantidad } : {}),
+        ...(l.ajustada ? {
+          precioAntesAjusteSinIVA: l.pvpOriginal / (1 + l.iva / 100),
+          descuento: r2(l.descuentoTotalLinea),
+          ajusteManual: {
+            ...(l.precioModificado ? { precioPVP: r2(l.pvpUnidad) } : {}),
+            ...(l.descuentoLinea > 0 ? { dtoTipo: ajustes[l.producto.id]?.dtoTipo || "porcentaje", dtoValor: Number(ajustes[l.producto.id]?.dtoValor) || 0 } : {}),
+            ...(l.descuentoTicketLinea > 0.0001 ? { parteDescuentoTicket: r2(l.descuentoTicketLinea) } : {}),
+          },
+        } : {}),
       })),
     };
     const refVenta = await crearDoc("proshop_ventas", datosVenta);
@@ -1709,6 +1822,8 @@ function TPV({ productos, empleados, clientes, ofertas }) {
     }
     setCarrito([]);
     setCliente(null);
+    quitarAjustes();
+    setPestana("ticket");
     setGuardando(false);
   }
 
@@ -1753,16 +1868,27 @@ function TPV({ productos, empleados, clientes, ofertas }) {
         </div>
 
         <Tarjeta className="p-5 self-start">
-          <div className="flex items-center gap-2 mb-4">
-            <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: `${PRIMARY}15`, color: PRIMARY }}><Receipt size={15} /></div>
-            <p className="font-semibold text-[#111827]">Ticket</p>
+          <div className="flex items-center gap-1 mb-4 p-1 rounded-xl bg-[#F3F4F6]">
+            {[["ticket", "Ticket", Receipt], ["ajustes", "Precio y descuentos", Tag]].map(([id, txt, Ico]) => (
+              <button key={id} onClick={() => setPestana(id)} className={cx("flex-1 flex items-center justify-center gap-1.5 px-2 py-2 rounded-lg text-sm font-medium transition-colors", pestana === id ? "bg-white text-[#111827] shadow-sm" : "text-[#4B5563] hover:text-[#111827]")}>
+                <Ico size={14} />{txt}{id === "ajustes" && hayAjustes && <span className="w-2 h-2 rounded-full" style={{ background: PRIMARY }} />}
+              </button>
+            ))}
           </div>
+          {pestana === "ajustes" ? (
+            <AjustesCaja lineas={lineas} ajustes={ajustes} ajustar={ajustar} dtoTicket={dtoTicket} setDtoTicket={setDtoTicket} descuentoTicket={descuentoTicket} quitarAjustes={quitarAjustes} hayAjustes={hayAjustes} />
+          ) : (<>
           <div className="space-y-2.5 mb-4 max-h-64 overflow-y-auto">
             {lineas.map((l) => (
               <div key={l.producto.id} className="flex items-center justify-between text-sm gap-2 pb-2.5 border-b border-[#F0F1F3] last:border-0 last:pb-0">
                 <div className="flex-1 min-w-0">
                   <p className="truncate text-[#111827] font-medium">{l.producto.nombre}</p>
-                  <p className="text-xs text-[#4B5563]">{euros(l.subtotal)}{l.precio.campana && <span className="text-[#C64B3F]"> · {l.precio.campana.nombre || "Oferta"} (-{euros(l.precio.ahorroConIVA * l.cantidad)})</span>}</p>
+                  <p className="text-xs text-[#4B5563]">
+                    {l.ajustada && <span className="line-through mr-1.5 text-[#9CA3AF]">{euros(l.pvpOriginal * l.cantidad)}</span>}
+                    {euros(l.subtotal)}
+                    {l.precio.campana && <span className="text-[#C64B3F]"> · {l.precio.campana.nombre || "Oferta"} (-{euros(l.precio.ahorroConIVA * l.cantidad)})</span>}
+                    {l.ajustada && <span className="ml-1.5 font-medium" style={{ color: PRIMARY }}>{l.precioModificado ? "precio cambiado" : "dto. manual"}</span>}
+                  </p>
                 </div>
                 <div className="flex items-center gap-0.5 bg-[#F3F4F6] rounded-lg p-0.5">
                   <button onClick={() => cambiarCantidad(l.producto.id, -1)} className="p-1 rounded-md hover:bg-white transition-colors"><Minus size={13} /></button>
@@ -1774,6 +1900,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
             ))}
             {lineas.length === 0 && <p className="text-sm text-[#4B5563]">Añade productos al ticket.</p>}
           </div>
+          </>)}
 
           <Field label="Empleado">
             <select className={inputCls} value={empleadoId} onChange={(e) => setEmpleadoId(e.target.value)}>
@@ -1792,6 +1919,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
           <div className="rounded-xl p-3.5 mt-3 space-y-1" style={{ background: "#F0F1F3" }}>
             <div className="flex justify-between text-xs text-[#4B5563]"><span>Base imponible</span><span>{euros(baseImponibleTotal)}</span></div>
             <div className="flex justify-between text-xs text-[#4B5563]"><span>IVA</span><span>{euros(cuotaIVATotal)}</span></div>
+            {ahorroTotal > 0.004 && <div className="flex justify-between text-xs font-medium" style={{ color: PRIMARY }}><span>Descuentos manuales</span><span>-{euros(ahorroTotal)}</span></div>}
             <div className="flex justify-between text-xl font-bold pt-1.5 mt-1 border-t border-[#E5E7EB]" style={{ color: PRIMARY, fontFamily: "'Playfair Display', serif" }}><span>Total</span><span>{euros(total)}</span></div>
           </div>
 
