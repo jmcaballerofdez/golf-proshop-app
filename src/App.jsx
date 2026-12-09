@@ -1065,6 +1065,25 @@ function ResumenDiferencia({ diferencia }) {
   return <Badge tone={tone}>{signo}{euros(diferencia)} {diferencia > 0 ? "sobra" : "falta"}</Badge>;
 }
 
+const nombreMetodo = (m) => (m === "Efectivo" ? "Metálico" : m);
+// Tarjetas con lo vendido en cada forma de pago (metálico, tarjeta, Bizum, transferencia…).
+function DesglosePago({ desglose, total, numVentas }) {
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      {Object.entries(desglose).map(([m, v]) => (
+        <div key={m} className="bg-[#F3F4F6] rounded-xl p-3.5">
+          <p className="text-[11px] font-semibold text-[#4B5563] mb-1">{nombreMetodo(m)}</p>
+          <p className="text-base font-semibold text-[#111827]">{euros(v)}</p>
+        </div>
+      ))}
+      <div className="rounded-xl p-3.5" style={{ background: `${PRIMARY}12` }}>
+        <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Total del día · {numVentas} ventas</p>
+        <p className="text-base font-semibold" style={{ color: PRIMARY }}>{euros(total)}</p>
+      </div>
+    </div>
+  );
+}
+
 function Caja({ caja, ventas, empleados }) {
   const [modal, setModal] = useState(null); // "apertura" | "cierre" | null
 
@@ -1075,7 +1094,12 @@ function Caja({ caja, ventas, empleados }) {
   const ventasEfectivo = porMetodo("Efectivo");
   const ventasTarjeta = porMetodo("Tarjeta");
   const ventasBono = porMetodo("Bono/Socio");
-  const totalVentas = ventasEfectivo + ventasTarjeta + ventasBono;
+  const ventasBizum = porMetodo("Bizum");
+  const ventasTransferencia = porMetodo("Transferencia");
+  // Desglose por forma de pago (incluye cualquier método antiguo que no esté en la lista).
+  const metodosHoy = [...new Set([...METODOS_PAGO, ...ventasHoy.map((v) => v.metodoPago).filter(Boolean)])];
+  const desglosePago = Object.fromEntries(metodosHoy.map((m) => [m, porMetodo(m)]));
+  const totalVentas = ventasHoy.reduce((s, v) => s + (v.total || 0), 0);
   const efectivoEsperado = (cajaHoy?.fondoInicial || 0) + ventasEfectivo;
 
   async function abrirCaja({ empleado, importe, notas }) {
@@ -1094,7 +1118,7 @@ function Caja({ caja, ventas, empleados }) {
       empleadoCierreId: empleado.id, empleadoCierreNombre: empleado.nombre,
       horaCierre: serverTimestamp(), notasCierre: notas,
       efectivoContado: importe, efectivoEsperado, diferencia,
-      ventasEfectivo, ventasTarjeta, ventasBono, totalVentas,
+      ventasEfectivo, ventasTarjeta, ventasBono, ventasBizum, ventasTransferencia, desglosePago, totalVentas,
     });
     setModal(null);
   }
@@ -1130,23 +1154,10 @@ function Caja({ caja, ventas, empleados }) {
             </div>
             <BotonPrimario icon={Lock} onClick={() => setModal("cierre")}>Cerrar caja</BotonPrimario>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="bg-[#F3F4F6] rounded-xl p-3.5">
-              <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Efectivo</p>
-              <p className="text-base font-semibold text-[#111827]">{euros(ventasEfectivo)}</p>
-            </div>
-            <div className="bg-[#F3F4F6] rounded-xl p-3.5">
-              <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Tarjeta</p>
-              <p className="text-base font-semibold text-[#111827]">{euros(ventasTarjeta)}</p>
-            </div>
-            <div className="bg-[#F3F4F6] rounded-xl p-3.5">
-              <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Bono/Socio</p>
-              <p className="text-base font-semibold text-[#111827]">{euros(ventasBono)}</p>
-            </div>
-            <div className="bg-[#F3F4F6] rounded-xl p-3.5">
-              <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Efectivo esperado</p>
-              <p className="text-base font-semibold" style={{ color: PRIMARY }}>{euros(efectivoEsperado)}</p>
-            </div>
+          <DesglosePago desglose={desglosePago} total={totalVentas} numVentas={ventasHoy.length} />
+          <div className="mt-3 bg-[#F3F4F6] rounded-xl p-3.5 flex items-center justify-between">
+            <p className="text-sm font-semibold text-[#4B5563]">Efectivo esperado en caja (fondo + metálico)</p>
+            <p className="text-base font-semibold" style={{ color: PRIMARY }}>{euros(efectivoEsperado)}</p>
           </div>
         </Tarjeta>
       )}
@@ -1177,6 +1188,7 @@ function Caja({ caja, ventas, empleados }) {
             </div>
           </div>
           <ResumenDiferencia diferencia={cajaHoy.diferencia || 0} />
+          <div className="mt-4"><DesglosePago desglose={desglosePago} total={totalVentas} numVentas={ventasHoy.length} /></div>
           {cajaHoy.notasCierre && <p className="text-sm text-[#4B5563] mt-3">Notas: {cajaHoy.notasCierre}</p>}
         </Tarjeta>
       )}
@@ -1188,6 +1200,7 @@ function Caja({ caja, ventas, empleados }) {
             <div key={c.id} className="flex items-center justify-between text-sm py-1.5 border-b border-[#E5E7EB] last:border-0">
               <span className="text-[#111827]">{fechaCorta(c.fecha)}</span>
               <span className="text-[#4B5563]">{c.estado === "cerrada" ? "Cerrada" : "Abierta"}</span>
+              <span className="text-[#4B5563] text-xs hidden sm:block">{c.desglosePago ? Object.entries(c.desglosePago).filter(([, v]) => v > 0).map(([m, v]) => `${nombreMetodo(m)} ${euros(v)}`).join(" · ") : (c.totalVentas != null ? `Total ${euros(c.totalVentas)}` : "")}</span>
               {c.estado === "cerrada" ? <ResumenDiferencia diferencia={c.diferencia || 0} /> : <Badge tone="ambar">Sin cerrar</Badge>}
             </div>
           ))}
