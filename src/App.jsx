@@ -1746,6 +1746,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
   const [busqueda, setBusqueda] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [cliente, setCliente] = useState(null);
+  const [notas, setNotas] = useState("");
   const [pestana, setPestana] = useState("ticket"); // "ticket" | "ajustes"
   const [ajustes, setAjustes] = useState({}); // { [productoId]: { precioPVP, dtoTipo, dtoValor } }
   const [dtoTicket, setDtoTicket] = useState({ tipo: "porcentaje", valor: "" });
@@ -1794,6 +1795,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
       metodoPago,
       ...(cliente ? { clienteId: cliente.id, clienteNombre: cliente.nombre || "", numeroSocio: cliente.numeroSocio || "" } : {}),
       baseImponibleTotal, cuotaIVATotal, total,
+      ...(notas.trim() ? { notas: notas.trim() } : {}),
       ...(hayAjustes ? {
         descuentoTotal: r2(ahorroTotal),
         ...(descuentoTicket > 0 ? { descuentoTicket: { tipo: dtoTicket.tipo, valor: Number(dtoTicket.valor) || 0, importe: r2(descuentoTicket) } } : {}),
@@ -1822,6 +1824,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
     }
     setCarrito([]);
     setCliente(null);
+    setNotas("");
     quitarAjustes();
     setPestana("ticket");
     setGuardando(false);
@@ -1833,6 +1836,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
       <Modal open={!!ultimaVenta} onClose={() => setUltimaVenta(null)} title={ultimaVenta ? `✅ Venta cobrada · ${ultimaVenta.numeroTicket}` : ""}>
         {ultimaVenta && <div className="text-sm">
           <p className="text-[#4B5563]">Total <b className="text-[#111827]">{euros(ultimaVenta.total)}</b> · {ultimaVenta.metodoPago}</p>
+          {ultimaVenta.notas && <p className="text-[#4B5563] mt-1 whitespace-pre-line">Observaciones: <span className="text-[#111827]">{ultimaVenta.notas}</span></p>}
           {ultimaVenta.clienteNombre && <p className="text-[#4B5563] mt-1">Cliente: <b className="text-[#111827]">{ultimaVenta.clienteNombre}</b>{ultimaVenta.numeroSocio ? ` · Socio ${ultimaVenta.numeroSocio}` : ""}</p>}
           <AccionesDocumento venta={ultimaVenta} fiscal={fiscal} emailCliente={clientes.datos.find((c) => c.id === ultimaVenta.clienteId)?.email} />
         </div>}
@@ -1910,6 +1914,9 @@ function TPV({ productos, empleados, clientes, ofertas }) {
           <Field label="Cliente (opcional)">
             <SelectorCliente clientes={clientes} value={cliente} onChange={setCliente} />
           </Field>
+          <Field label="Observaciones (opcional)">
+            <textarea rows={2} className={inputCls} placeholder="Ej.: encargo, cambio de talla, pagado a medias…" value={notas} onChange={(e) => setNotas(e.target.value)} />
+          </Field>
           <Field label="Método de pago">
             <select className={inputCls} value={metodoPago} onChange={(e) => setMetodoPago(e.target.value)}>
               {METODOS_PAGO.map((m) => <option key={m}>{m}</option>)}
@@ -1935,6 +1942,27 @@ function TPV({ productos, empleados, clientes, ofertas }) {
 // ════════════════════════════════════════════════════════════════════
 // HISTORIAL DE VENTAS
 // ════════════════════════════════════════════════════════════════════
+// Observaciones de una venta ya cobrada: se pueden ver y corregir desde el historial.
+function NotasVenta({ venta }) {
+  const [texto, setTexto] = useState(venta.notas || "");
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => { setTexto(venta.notas || ""); }, [venta.id, venta.notas]);
+  const cambiado = texto.trim() !== (venta.notas || "");
+  async function guardar() {
+    setGuardando(true);
+    try { await actualizarDoc("proshop_ventas", venta.id, { notas: texto.trim() }); }
+    catch (e) { alert("No se pudieron guardar las observaciones. Revisa la conexión."); }
+    setGuardando(false);
+  }
+  return (
+    <div className="mt-3">
+      <p className="text-xs font-medium text-[#4B5563] mb-1">Observaciones</p>
+      <textarea rows={2} className={inputCls} placeholder="Sin observaciones" value={texto} onChange={(e) => setTexto(e.target.value)} />
+      {cambiado && <div className="mt-2"><BotonSecundario onClick={guardar}>{guardando ? "Guardando…" : "Guardar observaciones"}</BotonSecundario></div>}
+    </div>
+  );
+}
+
 function HistorialVentas({ ventas, userRole, clientes }) {
   const [filtroCliente, setFiltroCliente] = useState("");
   const [conCliente, setConCliente] = useState("todas");
@@ -1990,7 +2018,7 @@ function HistorialVentas({ ventas, userRole, clientes }) {
                 <td className="px-5 py-3">
                   <div className="flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: `${GOLD}22`, color: "#8A6A2E" }}><Receipt size={14} /></div>
-                    <span className="text-[#111827] font-medium">{/^[A-Z]/.test(String(v.numeroTicket)) ? v.numeroTicket : "#" + v.numeroTicket}</span>
+                    <span className="text-[#111827] font-medium">{/^[A-Z]/.test(String(v.numeroTicket)) ? v.numeroTicket : "#" + v.numeroTicket}</span>{v.notas && <span title={v.notas} className="ml-1.5 text-xs text-[#4B5563]">📝</span>}
                     {v.factura && <Badge tone="verde">{v.factura.numero}</Badge>}
                   </div>
                 </td>
@@ -2026,6 +2054,7 @@ function HistorialVentas({ ventas, userRole, clientes }) {
               <div className="flex justify-between text-[#4B5563]"><span>IVA</span><span>{euros(abierta.cuotaIVATotal)}</span></div>
               <div className="flex justify-between font-semibold" style={{ color: PRIMARY }}><span>Total</span><span>{euros(abierta.total)}</span></div>
             </div>
+            <NotasVenta venta={abierta} />
             {abierta.factura && <p className="text-xs text-[#2E7D4F] mt-3">Facturado a {abierta.factura.cliente?.nombre} ({abierta.factura.cliente?.nif}) · factura {abierta.factura.numero}</p>}
             <AccionesDocumento venta={abierta} fiscal={fiscal} emailCliente={clientes.datos.find((c) => c.id === abierta.clienteId)?.email} />
           </div>
