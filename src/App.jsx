@@ -9,6 +9,7 @@ import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
   sendPasswordResetEmail, createUserWithEmailAndPassword,
 } from "firebase/auth";
+import { TIPOS_DESCUENTO, ALCANCES, alcanceDe, productosDe, estadoCampana, aplicaAProducto, aplicarDescuento, pvpConIVA, precioVigente, validarCampana, textoDescuento } from "./campanas.js";
 import { getStorage, ref as refStorage, uploadBytes, getDownloadURL } from "firebase/storage";
 import { BookOpen,
   Calendar, LayoutDashboard, Clock, Package, ShoppingCart, Tag, Users,
@@ -1644,7 +1645,7 @@ function ModalDatosFiscales({ open, onClose, fiscal }) {
   );
 }
 
-function TPV({ productos, empleados, clientes }) {
+function TPV({ productos, empleados, clientes, ofertas }) {
   const fiscal = useDatosFiscales();
   const [ultimaVenta, setUltimaVenta] = useState(null);
   const [carrito, setCarrito] = useState([]); // [{producto, cantidad}]
@@ -1668,9 +1669,13 @@ function TPV({ productos, empleados, clientes }) {
   }
   function quitar(id) { setCarrito((c) => c.filter((l) => l.producto.id !== id)); }
 
+  // Precio vigente de cada producto según las campañas de oferta en vigor hoy.
+  const campanas = ofertas?.datos || [];
+  const precioDe = (p) => precioVigente(p, campanas, new Date());
   const lineas = carrito.map((l) => {
-    const { baseImponible, cuotaIVA, subtotal } = calcularLinea(l.producto.precioVentaSinIVA, l.producto.porcentajeIVA, l.cantidad);
-    return { ...l, baseImponible, cuotaIVA, subtotal };
+    const precio = precioDe(l.producto);
+    const { baseImponible, cuotaIVA, subtotal } = calcularLinea(precio.precioSinIVA, l.producto.porcentajeIVA, l.cantidad);
+    return { ...l, precio, baseImponible, cuotaIVA, subtotal };
   });
   const baseImponibleTotal = lineas.reduce((s, l) => s + l.baseImponible, 0);
   const cuotaIVATotal = lineas.reduce((s, l) => s + l.cuotaIVA, 0);
@@ -1691,8 +1696,9 @@ function TPV({ productos, empleados, clientes }) {
       baseImponibleTotal, cuotaIVATotal, total,
       items: lineas.map((l) => ({
         productoId: l.producto.id, nombre: l.producto.nombre, cantidad: l.cantidad,
-        precioUnitarioSinIVA: l.producto.precioVentaSinIVA, porcentajeIVA: l.producto.porcentajeIVA,
+        precioUnitarioSinIVA: l.precio.precioSinIVA, porcentajeIVA: l.producto.porcentajeIVA,
         baseImponible: l.baseImponible, cuotaIVA: l.cuotaIVA, subtotal: l.subtotal,
+        ...(l.precio.campana ? { precioOriginalSinIVA: l.precio.precioOriginalSinIVA, campanaId: l.precio.campana.id, campanaNombre: l.precio.campana.nombre || "Oferta", descuentoConIVA: l.precio.ahorroConIVA * l.cantidad } : {}),
       })),
     };
     const refVenta = await crearDoc("proshop_ventas", datosVenta);
@@ -1730,7 +1736,16 @@ function TPV({ productos, empleados, clientes }) {
                 </div>
                 <p className="text-sm font-medium text-[#111827] line-clamp-2 leading-snug">{p.nombre}</p>
                 <p className="text-xs text-[#4B5563] mb-1.5">{p.categoria}</p>
-                <p className="text-base font-bold" style={{ color: PRIMARY }}>{euros((p.precioVentaSinIVA || 0) * (1 + (p.porcentajeIVA || 0) / 100))}</p>
+                {(() => {
+                  const pr = precioDe(p);
+                  if (!pr.campana) return <p className="text-base font-bold" style={{ color: PRIMARY }}>{euros(pr.precioConIVA)}</p>;
+                  return (
+                    <div>
+                      <p className="text-base font-bold" style={{ color: "#C64B3F" }}>{euros(pr.precioConIVA)} <span className="text-xs font-normal text-[#4B5563] line-through">{euros(pr.precioOriginalConIVA)}</span></p>
+                      <p className="text-[11px] text-[#C64B3F] truncate">{pr.campana.nombre || "Oferta"} · {textoDescuento(pr.campana, euros)}</p>
+                    </div>
+                  );
+                })()}
               </Tarjeta>
             ))}
             {disponibles.length === 0 && <p className="text-sm text-[#4B5563] col-span-full py-6 text-center">Sin resultados.</p>}
@@ -1747,7 +1762,7 @@ function TPV({ productos, empleados, clientes }) {
               <div key={l.producto.id} className="flex items-center justify-between text-sm gap-2 pb-2.5 border-b border-[#F0F1F3] last:border-0 last:pb-0">
                 <div className="flex-1 min-w-0">
                   <p className="truncate text-[#111827] font-medium">{l.producto.nombre}</p>
-                  <p className="text-xs text-[#4B5563]">{euros(l.subtotal)}</p>
+                  <p className="text-xs text-[#4B5563]">{euros(l.subtotal)}{l.precio.campana && <span className="text-[#C64B3F]"> · {l.precio.campana.nombre || "Oferta"} (-{euros(l.precio.ahorroConIVA * l.cantidad)})</span>}</p>
                 </div>
                 <div className="flex items-center gap-0.5 bg-[#F3F4F6] rounded-lg p-0.5">
                   <button onClick={() => cambiarCantidad(l.producto.id, -1)} className="p-1 rounded-md hover:bg-white transition-colors"><Minus size={13} /></button>
@@ -2656,80 +2671,148 @@ function PedidosWeb() {
 // ════════════════════════════════════════════════════════════════════
 // OFERTAS
 // ════════════════════════════════════════════════════════════════════
-function ModalOferta({ open, onClose, oferta, productos }) {
-  const vacio = { productoId: productos[0]?.id || "", tipoDescuento: "porcentaje", valor: "", fechaInicio: "", fechaFin: "", activa: true };
+function ModalOferta({ open, onClose, oferta, productos, categorias }) {
+  const vacio = { nombre: "", alcance: "productos", productoIds: [], categorias: [], tipoDescuento: "porcentaje", valor: "", fechaInicio: "", fechaFin: "", activa: true };
   const [form, setForm] = useState(vacio);
-  useEffect(() => { setForm(oferta ? { ...vacio, ...oferta } : vacio); }, [oferta, open]);
+  const [filtro, setFiltro] = useState("");
+  const [errores, setErrores] = useState([]);
+  useEffect(() => {
+    setForm(oferta ? { ...vacio, ...oferta, alcance: alcanceDe(oferta), productoIds: productosDe(oferta), categorias: oferta.categorias || [] } : vacio);
+    setFiltro(""); setErrores([]);
+  }, [oferta, open]);
+
+  const alternar = (campo, valor) => setForm((f) => ({ ...f, [campo]: f[campo].includes(valor) ? f[campo].filter((x) => x !== valor) : [...f[campo], valor] }));
+  const nombresCategorias = [...new Set([...categorias.map((c) => c.nombre), ...productos.map((p) => p.categoria)].filter(Boolean))];
+  const visibles = productos.filter((p) => (p.nombre || "").toLowerCase().includes(filtro.toLowerCase()));
 
   async function guardar() {
-    if (!form.productoId || !form.valor) return;
     const data = { ...form, valor: Number(form.valor) };
+    const errs = validarCampana(data);
+    setErrores(errs);
+    if (errs.length) return;
+    if (data.alcance !== "productos") data.productoIds = [];
+    if (data.alcance !== "categorias") data.categorias = [];
+    data.productoId = data.productoIds[0] || ""; // compatibilidad con la versión anterior
     if (oferta) await actualizarDoc("proshop_ofertas", oferta.id, data);
     else await crearDoc("proshop_ofertas", data);
     onClose();
   }
 
+  const ejemplo = productos.find((p) => aplicaAProducto({ ...form }, p));
   return (
-    <Modal open={open} onClose={onClose} title={oferta ? "Editar oferta" : "Nueva oferta"}>
-      <Field label="Producto">
-        <select className={inputCls} value={form.productoId} onChange={(e) => setForm({ ...form, productoId: e.target.value })}>
-          {productos.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+    <Modal open={open} onClose={onClose} title={oferta ? "Editar campaña" : "Nueva campaña"}>
+      <Field label="Nombre de la campaña">
+        <input className={inputCls} placeholder="Ej.: Black Friday, Rebajas de verano…" value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} />
+      </Field>
+      <Field label="¿A qué se aplica?">
+        <select className={inputCls} value={form.alcance} onChange={(e) => setForm({ ...form, alcance: e.target.value })}>
+          {Object.entries(ALCANCES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
       </Field>
-      <Field label="Tipo de descuento">
-        <select className={inputCls} value={form.tipoDescuento} onChange={(e) => setForm({ ...form, tipoDescuento: e.target.value })}>
-          <option value="porcentaje">Porcentaje (%)</option>
-          <option value="importe">Importe fijo (€)</option>
-        </select>
-      </Field>
-      <Field label="Valor del descuento">
-        <input type="number" step="0.01" className={inputCls} value={form.valor} onChange={(e) => setForm({ ...form, valor: e.target.value })} />
-      </Field>
+      {form.alcance === "productos" && (
+        <Field label={`Productos (${form.productoIds.length} elegidos)`}>
+          <input className={cx(inputCls, "mb-2")} placeholder="Buscar producto…" value={filtro} onChange={(e) => setFiltro(e.target.value)} />
+          <div className="max-h-48 overflow-y-auto border border-[#E5E7EB] rounded-xl p-2 space-y-1">
+            {visibles.map((p) => (
+              <label key={p.id} className="flex items-center gap-2 text-sm text-[#111827] px-1.5 py-1 rounded-md hover:bg-[#F3F4F6] cursor-pointer">
+                <input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={form.productoIds.includes(p.id)} onChange={() => alternar("productoIds", p.id)} />
+                <span className="flex-1 truncate">{p.nombre}</span>
+                <span className="text-xs text-[#4B5563]">{euros(pvpConIVA(p))}</span>
+              </label>
+            ))}
+            {visibles.length === 0 && <p className="text-xs text-[#4B5563] p-1.5">Sin resultados.</p>}
+          </div>
+        </Field>
+      )}
+      {form.alcance === "categorias" && (
+        <Field label="Categorías">
+          <div className="flex flex-wrap gap-2">
+            {nombresCategorias.map((n) => (
+              <label key={n} className={cx("px-3 py-1.5 rounded-lg text-sm border cursor-pointer", form.categorias.includes(n) ? "border-[#2563EB] bg-[#E7F0F9] text-[#2563EB]" : "border-[#E5E7EB] text-[#111827]")}>
+                <input type="checkbox" className="hidden" checked={form.categorias.includes(n)} onChange={() => alternar("categorias", n)} />{n}
+              </label>
+            ))}
+          </div>
+        </Field>
+      )}
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Desde">
+        <Field label="Tipo de descuento">
+          <select className={inputCls} value={form.tipoDescuento} onChange={(e) => setForm({ ...form, tipoDescuento: e.target.value })}>
+            {Object.entries(TIPOS_DESCUENTO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </Field>
+        <Field label={form.tipoDescuento === "porcentaje" ? "Descuento (%)" : form.tipoDescuento === "importe" ? "Descuento (€, IVA incl.)" : "Precio final (€, IVA incl.)"}>
+          <input type="number" step="0.01" min="0" className={inputCls} value={form.valor} onChange={(e) => setForm({ ...form, valor: e.target.value })} />
+        </Field>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Desde (incluido)">
           <input type="date" className={inputCls} value={form.fechaInicio} onChange={(e) => setForm({ ...form, fechaInicio: e.target.value })} />
         </Field>
-        <Field label="Hasta">
+        <Field label="Hasta (incluido)">
           <input type="date" className={inputCls} value={form.fechaFin} onChange={(e) => setForm({ ...form, fechaFin: e.target.value })} />
         </Field>
       </div>
-      <div className="pt-2"><BotonPrimario onClick={guardar}>Guardar oferta</BotonPrimario></div>
+      <label className="flex items-center gap-2 text-sm text-[#111827] mb-3 cursor-pointer">
+        <input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={form.activa !== false} onChange={(e) => setForm({ ...form, activa: e.target.checked })} /> Campaña activa (desmárcala para pausarla sin borrarla)
+      </label>
+      {ejemplo && Number(form.valor) > 0 && (
+        <p className="text-xs text-[#4B5563] mb-3">Ejemplo: {ejemplo.nombre} pasa de {euros(pvpConIVA(ejemplo))} a <b className="text-[#111827]">{euros(aplicarDescuento(pvpConIVA(ejemplo), { ...form, valor: Number(form.valor) }))}</b>.</p>
+      )}
+      {errores.length > 0 && <div className="text-xs text-[#C64B3F] bg-[#FBE9E7] rounded-lg p-2.5 mb-3">{errores.map((e) => <p key={e}>{e}</p>)}</div>}
+      <p className="text-xs text-[#4B5563] mb-3">Si un producto está en varias campañas a la vez, se aplica la que deja el precio más bajo (no se suman).</p>
+      <div className="pt-1"><BotonPrimario onClick={guardar}>Guardar campaña</BotonPrimario></div>
     </Modal>
   );
 }
 
-function Ofertas({ ofertas, productos }) {
+const ESTADOS_CAMPANA = { vigente: ["En vigor", "verde"], programada: ["Programada", "dorado"], caducada: ["Terminada", "neutral"], pausada: ["Pausada", "ambar"] };
+
+function Ofertas({ ofertas, productos, categorias }) {
   const [modal, setModal] = useState(null);
   const nombreProducto = (id) => productos.datos.find((p) => p.id === id)?.nombre || "—";
+  const resumenAlcance = (o) => {
+    const a = alcanceDe(o);
+    if (a === "todos") return "Toda la tienda";
+    if (a === "categorias") return `Categorías: ${(o.categorias || []).join(", ")}`;
+    const ids = productosDe(o);
+    return ids.length === 1 ? nombreProducto(ids[0]) : `${ids.length} productos: ${ids.slice(0, 3).map(nombreProducto).join(", ")}${ids.length > 3 ? "…" : ""}`;
+  };
+  const orden = { vigente: 0, programada: 1, pausada: 2, caducada: 3 };
+  const lista = [...ofertas.datos].sort((a, b) => orden[estadoCampana(a)] - orden[estadoCampana(b)]);
 
   return (
     <div>
-      <Cabecera titulo="Ofertas" subtitulo="Promociones y descuentos activos.">
-        <BotonPrimario onClick={() => setModal({})}>Nueva oferta</BotonPrimario>
+      <Cabecera titulo="Ofertas y campañas" subtitulo="Descuentos por fechas que se aplican solos en el TPV.">
+        <BotonPrimario onClick={() => setModal({})}>Nueva campaña</BotonPrimario>
       </Cabecera>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-        {ofertas.datos.map((o) => (
-          <Tarjeta key={o.id} className="overflow-hidden">
-            <div className="h-[3px]" style={{ background: o.activa ? PRIMARY : "#2A4560" }} />
-            <div className="p-6">
-              <div className="flex items-start justify-between gap-2 mb-1">
-                <p className="font-semibold text-[#111827]">{nombreProducto(o.productoId)}</p>
-                <Badge tone={o.activa ? "verde" : "neutral"}>{o.activa ? "Activa" : "Inactiva"}</Badge>
+        {lista.map((o) => {
+          const [textoEstado, tono] = ESTADOS_CAMPANA[estadoCampana(o)];
+          return (
+            <Tarjeta key={o.id} className="overflow-hidden">
+              <div className="h-[3px]" style={{ background: estadoCampana(o) === "vigente" ? PRIMARY : "#CBD5E1" }} />
+              <div className="p-6">
+                <div className="flex items-start justify-between gap-2 mb-1">
+                  <p className="font-semibold text-[#111827]">{o.nombre || resumenAlcance(o)}</p>
+                  <Badge tone={tono}>{textoEstado}</Badge>
+                </div>
+                {o.nombre && <p className="text-xs text-[#4B5563]">{resumenAlcance(o)}</p>}
+                <p className="text-2xl font-bold mt-2" style={{ color: PRIMARY, fontFamily: "'Playfair Display', serif" }}>
+                  {textoDescuento(o, euros)}
+                </p>
+                <p className="text-xs text-[#4B5563] mt-2 mb-4">{o.fechaInicio || "Sin inicio"} → {o.fechaFin || "Sin fin"}</p>
+                <div className="flex items-center gap-1.5 pt-3 border-t border-[#F0F1F3]">
+                  <button onClick={() => setModal(o)} className="p-1.5 text-[#4B5563] hover:text-[#111827] rounded-lg hover:bg-[#F3F4F6] transition-colors"><Pencil size={15} /></button>
+                  <button onClick={() => confirm("¿Eliminar esta campaña?") && borrarDoc("proshop_ofertas", o.id)} className="p-1.5 text-[#4B5563] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
+                </div>
               </div>
-              <p className="text-2xl font-bold mt-2" style={{ color: PRIMARY, fontFamily: "'Playfair Display', serif" }}>
-                {o.tipoDescuento === "porcentaje" ? `-${o.valor}%` : `-${euros(o.valor)}`}
-              </p>
-              <p className="text-xs text-[#4B5563] mt-2 mb-4">{o.fechaInicio || "—"} → {o.fechaFin || "—"}</p>
-              <div className="flex items-center gap-1.5 pt-3 border-t border-[#F0F1F3]">
-                <button onClick={() => setModal(o)} className="p-1.5 text-[#4B5563] hover:text-[#111827] rounded-lg hover:bg-[#F3F4F6] transition-colors"><Pencil size={15} /></button>
-                <button onClick={() => confirm("¿Eliminar esta oferta?") && borrarDoc("proshop_ofertas", o.id)} className="p-1.5 text-[#4B5563] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
-              </div>
-            </div>
-          </Tarjeta>
-        ))}
-        {ofertas.datos.length === 0 && <p className="text-sm text-[#4B5563] col-span-full py-6 text-center">No hay ofertas creadas todavía.</p>}
+            </Tarjeta>
+          );
+        })}
+        {ofertas.datos.length === 0 && <p className="text-sm text-[#4B5563] col-span-full py-6 text-center">No hay campañas creadas todavía.</p>}
       </div>
-      <ModalOferta open={!!modal} onClose={() => setModal(null)} oferta={modal?.id ? modal : null} productos={productos.datos} />
+      <ModalOferta open={!!modal} onClose={() => setModal(null)} oferta={modal?.id ? modal : null} productos={productos.datos} categorias={categorias.datos} />
     </div>
   );
 }
@@ -3806,14 +3889,14 @@ export default function App() {
           {vista === "mi_agenda" && userRole === "superadmin" && <MiAgendaVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "mi_tareas" && userRole === "superadmin" && <MisTareasVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "diario" && userRole === "superadmin" && <DiarioVista db={db} F={MI_AGENDA_F} area="Proshop" ink="#1f2a33" soft="#5C6C62" />}
-          {vista === "ventas" && <TPV productos={productos} empleados={empleados} clientes={clientes} />}
+          {vista === "ventas" && <TPV productos={productos} empleados={empleados} clientes={clientes} ofertas={ofertas} />}
           {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} />}
           {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} />}
           {vista === "clientes" && <Clientes clientes={clientes} ventas={ventas} userRole={userRole} />}
           {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb />}
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
           {vista === "productos" && <Productos productos={productos} categorias={categorias} />}
-          {vista === "ofertas" && <Ofertas ofertas={ofertas} productos={productos} />}
+          {vista === "ofertas" && <Ofertas ofertas={ofertas} productos={productos} categorias={categorias} />}
           {vista === "inventario" && <Inventarios productos={productos} categorias={categorias} inventarios={inventarios} programas={programasInv} userRole={userRole} currentUser={currentUser} />}
           {vista === "equipo" && <Equipo empleados={empleados} />}
           {vista === "ajustes" && <AjustesProshopView ventas={ventas} caja={caja} />}
