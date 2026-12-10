@@ -461,8 +461,8 @@ function equivalenciaCampana(c, productos) {
   if (!afectados.length || !(Number(c.valor) >= 0)) return "";
   const datos = afectados.map((p) => { const pvp = pvpConIVA(p), precio = aplicarDescuento(pvp, { ...c, valor: Number(c.valor) }); return { eur: pvp - precio, pct: ((pvp - precio) / pvp) * 100 }; });
   const rango = (arr, f) => { const mn = Math.min(...arr), mx = Math.max(...arr); return Math.abs(mx - mn) < 0.05 ? f(mn) : `${f(mn)} a ${f(mx)}`; };
-  if (c.tipoDescuento === "porcentaje") return `Ahorro: ${rango(datos.map((d) => d.eur), (n) => euros(n))}${afectados.length > 1 ? " según el producto" : ""}`;
-  return `Equivale a -${rango(datos.map((d) => d.pct), pctTxt)}${afectados.length > 1 ? " según el producto" : ""}`;
+  if (c.tipoDescuento === "porcentaje") return `= -${rango(datos.map((d) => d.eur), (n) => euros(n))}`;
+  return `= -${rango(datos.map((d) => d.pct), pctTxt)}`;
 }
 
 function calcularTicketConAjustes(carrito, ajustes, dtoTicket, precioSinIVADe = precioCampanaSinIVA) {
@@ -1898,8 +1898,8 @@ function AjustesCaja({ lineas, ajustes, ajustar, dtoTicket, setDtoTicket, descue
                   </div>
                 </label>
               </div>
-              {(l.precioModificado && l.pvpUnidad < l.pvpOriginal - 0.004) && <p className="text-xs mt-1.5" style={{ color: PRIMARY }}>Precio nuevo: {textoAhorro(l.pvpOriginal, l.pvpUnidad)} por unidad</p>}
-              {l.descuentoLinea > 0.004 && <p className="text-xs mt-1" style={{ color: PRIMARY }}>Descuento: {textoAhorro(l.pvpUnidad * l.cantidad, l.pvpUnidad * l.cantidad - l.descuentoLinea)}</p>}
+              {(l.precioModificado && l.pvpUnidad < l.pvpOriginal - 0.004) && <p className="text-xs mt-1.5" style={{ color: PRIMARY }}>{textoAhorro(l.pvpOriginal, l.pvpUnidad)} /ud.</p>}
+              {l.descuentoLinea > 0.004 && <p className="text-xs mt-1" style={{ color: PRIMARY }}>Dto. {textoAhorro(l.pvpUnidad * l.cantidad, l.pvpUnidad * l.cantidad - l.descuentoLinea)}</p>}
             </div>
           );
         })}
@@ -1912,7 +1912,7 @@ function AjustesCaja({ lineas, ajustes, ajustar, dtoTicket, setDtoTicket, descue
             <option value="porcentaje">%</option><option value="importe">€</option>
           </select>
         </div>
-        {descuentoTicket > 0 && (() => { const antes = lineas.reduce((a, l) => a + (Number(l.pvpUnidad) || 0) * l.cantidad - (Number(l.descuentoLinea) || 0), 0); return <p className="text-xs mt-1.5" style={{ color: PRIMARY }}>Se descuentan {textoAhorro(antes, antes - descuentoTicket) || euros(descuentoTicket)}, repartidos entre las líneas.</p>; })()}
+        {descuentoTicket > 0 && (() => { const antes = lineas.reduce((a, l) => a + (Number(l.pvpUnidad) || 0) * l.cantidad - (Number(l.descuentoLinea) || 0), 0); return <p className="text-xs mt-1.5" style={{ color: PRIMARY }}>Dto. {textoAhorro(antes, antes - descuentoTicket) || euros(descuentoTicket)}</p>; })()}
       </div>
       {hayAjustes && <button onClick={quitarAjustes} className="text-xs text-[#4B5563] hover:text-[#E2685C] underline">Quitar todos los ajustes</button>}
     </div>
@@ -1933,6 +1933,7 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
   const [cliente, setCliente] = useState(null);
   const [notas, setNotas] = useState("");
   const [pestana, setPestana] = useState("ticket"); // "ticket" | "ajustes"
+  const [editPrecio, setEditPrecio] = useState(null); // id del producto cuyo precio se está cambiando en el ticket
   const [ajustes, setAjustes] = useState({}); // { [productoId]: { precioPVP, dtoTipo, dtoValor } }
   const [dtoTicket, setDtoTicket] = useState({ tipo: "porcentaje", valor: "" });
 
@@ -2098,7 +2099,7 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
                   return (
                     <div>
                       <p className="text-sm font-bold" style={{ color: "#C64B3F" }}>{euros(pr.precioConIVA)} <span className="text-[11px] font-normal text-[#4B5563] line-through">{euros(pr.precioOriginalConIVA)}</span></p>
-                      <p className="text-[10px] text-[#C64B3F] truncate">{pr.campana.nombre || "Oferta"} · {textoAhorro(pr.precioOriginalConIVA, pr.precioConIVA)}</p>
+                      <p className="text-[10px] text-[#C64B3F] truncate">{textoAhorro(pr.precioOriginalConIVA, pr.precioConIVA)}</p>
                     </div>
                   );
                 })()}
@@ -2130,9 +2131,16 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
                   <p className="text-xs text-[#4B5563]">
                     {l.ajustada && <span className="line-through mr-1.5 text-[#9CA3AF]">{euros(l.pvpOriginal * l.cantidad)}</span>}
                     {euros(l.subtotal)}
-                    {l.precio.campana && <span className="text-[#C64B3F]"> · {l.precio.campana.nombre || "Oferta"} (-{euros(l.precio.ahorroConIVA * l.cantidad)} · -{pctTxt(l.precio.precioOriginalConIVA > 0 ? (l.precio.ahorroConIVA / l.precio.precioOriginalConIVA) * 100 : 0)})</span>}
+                    {l.precio.campana && <span className="text-[#C64B3F]"> · {textoAhorro(l.precio.precioOriginalConIVA, l.precio.precioConIVA)}</span>}
                     {l.ajustada && <span className="ml-1.5 font-medium" style={{ color: PRIMARY }}>{l.precioModificado ? "precio cambiado" : "dto. manual"}</span>}
                   </p>
+                  {editPrecio === l.producto.id ? (
+                    <p className="flex items-center gap-1.5 mt-1 text-xs text-[#4B5563]">Precio / ud.
+                      <input autoFocus type="number" min="0" step="0.01" inputMode="decimal" className="w-20 border border-[#2563EB] rounded-md px-1.5 py-0.5 text-xs text-[#111827] focus:outline-none" placeholder={l.pvpOriginal.toFixed(2)} value={(ajustes[l.producto.id] || {}).precioPVP ?? ""} onChange={(e) => ajustar(l.producto.id, { precioPVP: e.target.value })} onBlur={() => setEditPrecio(null)} onKeyDown={(e) => e.key === "Enter" && setEditPrecio(null)} /> €
+                    </p>
+                  ) : (
+                    <button onClick={() => setEditPrecio(l.producto.id)} className="flex items-center gap-1 mt-0.5 text-[11px] font-medium hover:underline" style={{ color: PRIMARY }}><Pencil size={11} /> Cambiar precio</button>
+                  )}
                 </div>
                 <div className="flex items-center gap-0.5 bg-[#F3F4F6] rounded-lg p-0.5">
                   <button onClick={() => cambiarCantidad(l.producto.id, -1)} className="p-1 rounded-md hover:bg-white transition-colors"><Minus size={13} /></button>
