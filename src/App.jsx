@@ -17,7 +17,7 @@ import { BookOpen,
   Minus, Trash, Receipt, AlertTriangle,
   GraduationCap, Wrench, Wallet, Home, Banknote, Lock, Unlock,
   Mail, UserPlus, Shield, Loader2, Settings2, AlertOctagon, ClipboardCheck,
-  Globe, ImagePlus, Star, Contact, Upload, Download, Search,
+  Globe, ImagePlus, Star, Contact, Upload, Download, Search, RotateCcw,
 } from "lucide-react";
 
 // ─── Firebase Config ───────────────────────────────────────────────
@@ -841,7 +841,8 @@ function Panel({ ventas, productos, fichajes, categorias, onAbrirVentas, cajaHoy
   const hoy = new Date().toDateString();
   const ventasHoy = ventas.datos.filter((v) => v.creadoEn?.toDate?.().toDateString() === hoy);
   const totalHoy = ventasHoy.reduce((s, v) => s + (v.total || 0), 0);
-  const ticketMedio = ventasHoy.length ? totalHoy / ventasHoy.length : 0;
+  const numVentasHoy = ventasHoy.filter((v) => !esDevolucion(v)).length;
+  const ticketMedio = numVentasHoy ? totalHoy / numVentasHoy : 0;
   const bajoStock = productos.datos.filter((p) => (p.stockActual ?? 0) <= (p.stockMinimo ?? 0));
   const fichadosAhora = fichajes.datos.filter((f) => f.entrada && !f.salida);
 
@@ -865,7 +866,7 @@ function Panel({ ventas, productos, fichajes, categorias, onAbrirVentas, cajaHoy
 
       <HeroVentas
         totalHoy={totalHoy}
-        ventasHoyCount={ventasHoy.length}
+        ventasHoyCount={numVentasHoy}
         ticketMedio={ticketMedio}
         fichadosCount={fichadosAhora.length}
         bajoStockCount={bajoStock.length}
@@ -1504,10 +1505,12 @@ async function siguienteNumeroDoc(tipo, fecha = new Date()) {
   return formatoNumeroDoc(serie, n, anio);
 }
 const ANIO_SERIES_SG = 2027; // desde el 1/1/2027: SG (facturas) y SGT (tickets)
-const serieDoc = (tipo, anio) => (anio >= ANIO_SERIES_SG ? (tipo === "ticket" ? "SGT" : "SG") : (tipo === "ticket" ? "T" : "F"));
+// tipo "devolucion": tickets rectificativos (R2026-0001 hasta 2026; SGR0001-27 desde 2027).
+const serieDoc = (tipo, anio) => (tipo === "devolucion" ? (anio >= ANIO_SERIES_SG ? "SGR" : "R")
+  : anio >= ANIO_SERIES_SG ? (tipo === "ticket" ? "SGT" : "SG") : (tipo === "ticket" ? "T" : "F"));
 function formatoNumeroDoc(serie, n, anio) {
   // Series antiguas (hasta 2026): T2026-000001 / F2026-0001.
-  if (serie === "T" || serie === "F") return `${serie}${anio}-${String(n).padStart(serie === "T" ? 6 : 4, "0")}`;
+  if (serie === "T" || serie === "F" || serie === "R") return `${serie}${anio}-${String(n).padStart(serie === "T" ? 6 : 4, "0")}`;
   // Series nuevas (desde 2027): SGT000001-27 / SG0001-27.
   return `${serie}${String(n).padStart(serie === "SGT" ? 6 : 4, "0")}-${String(anio).slice(-2)}`;
 }
@@ -1533,6 +1536,7 @@ function abrirDocumento(html) {
 function emisorHTML(f) {
   return `<b>${escH(f.titular)}</b><br>NIF ${escH(f.nif || "—")}<br>${escH(f.direccion)}${f.direccion ? "<br>" : ""}${escH([f.cp, f.ciudad].filter(Boolean).join(" "))}${f.telefono ? "<br>Tel. " + escH(f.telefono) : ""}`;
 }
+const esDevolucion = (v) => v?.tipoDoc === "devolucion";
 // Ahorro total de un ticket: ofertas de campaña + ajustes manuales en caja.
 const ahorroTicket = (v) => (v.items || []).reduce((s, it) => s + (Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0), 0);
 function htmlTicket(v, f) {
@@ -1546,11 +1550,12 @@ function htmlTicket(v, f) {
   .tot{font-size:16px;font-weight:bold}.btn{position:fixed;top:8px;right:8px;font-family:Arial;padding:8px 12px;background:#2563EB;color:#fff;border:0;border-radius:6px}@media print{.btn{display:none}}</style></head><body>
   <button class="btn" onclick="print()">Imprimir / PDF</button>
   <div class="c"><h1>${escH(f.nombreComercial)}</h1><div class="sub">Proshop · Golf Ciudad Real</div><div style="margin-top:6px;font-size:11px">${emisorHTML(f)}</div></div><hr>
-  <div class="c"><b>FACTURA SIMPLIFICADA</b><br>Nº ${escH(v.numeroTicket)}<br>${d.toLocaleDateString("es-ES")} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}</div><hr>
+  <div class="c"><b>${esDevolucion(v) ? "FACTURA SIMPLIFICADA RECTIFICATIVA<br>(DEVOLUCIÓN)" : "FACTURA SIMPLIFICADA"}</b><br>Nº ${escH(v.numeroTicket)}<br>${d.toLocaleDateString("es-ES")} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}${esDevolucion(v) && v.devolucionDe ? `<br>Rectifica al nº ${escH(v.devolucionDe.numeroTicket)}${v.devolucionDe.factura ? " (factura " + escH(v.devolucionDe.factura) + ")" : ""}` : ""}${esDevolucion(v) && v.motivoDevolucion ? `<br>Motivo: ${escH(v.motivoDevolucion)}` : ""}</div><hr>
   <table><tr><td><b>Ud</b></td><td><b>Artículo</b></td><td class="n"><b>Importe</b></td></tr>${lineas}</table><hr>
   ${ahorroTicket(v) > 0.004 ? `<table><tr><td>Descuentos aplicados</td><td class="n">-${eurH(ahorroTicket(v))}</td></tr></table>` : ""}<table><tr class="tot"><td>TOTAL</td><td class="n">${eurH(v.total)}</td></tr></table><div style="font-size:10px">IVA incluido</div><hr>
   <table><tr><td><b>Tipo</b></td><td class="n"><b>Base</b></td><td class="n"><b>Cuota</b></td></tr>${iva}</table><hr>
-  <div>Forma de pago: ${escH(v.metodoPago)}</div><div>Le atendió: ${escH(v.empleadoNombre || "—")}</div>
+  <div>${esDevolucion(v) ? "Devuelto en" : "Forma de pago"}: ${escH(v.metodoPago)}</div><div>Le atendió: ${escH(v.empleadoNombre || "—")}</div>
+  ${v.devoluciones?.length ? `<hr><div class="c">Con devolución: ${v.devoluciones.map((x) => escH(x.numeroTicket)).join(", ")}</div>` : ""}
   ${v.factura ? `<hr><div class="c"><b>Sustituida por la factura ${escH(v.factura.numero)}</b></div>` : ""}
   <hr><div class="c" style="font-size:11px">${escH(f.pie)}${f.web ? "<br>" + escH(f.web) : ""}</div></body></html>`;
 }
@@ -1582,7 +1587,7 @@ function htmlFactura(v, f) {
 }
 function textoTicket(v, f) {
   const d = fechaVenta(v);
-  return `${f.nombreComercial} · Factura simplificada ${v.numeroTicket}\n${d.toLocaleString("es-ES")}\n\n` +
+  return `${f.nombreComercial} · ${esDevolucion(v) ? "Devolución (rectificativa)" : "Factura simplificada"} ${v.numeroTicket}${esDevolucion(v) && v.devolucionDe ? " · rectifica al " + v.devolucionDe.numeroTicket : ""}\n${d.toLocaleString("es-ES")}\n\n` +
     (v.items || []).map((it) => `${it.cantidad} x ${it.nombre}  ${eurH(it.subtotal)}`).join("\n") +
     `\n\nTOTAL: ${eurH(v.total)} (IVA incluido)\nPago: ${v.metodoPago}\n\n${f.pie}`;
 }
@@ -1604,7 +1609,7 @@ function AccionesDocumento({ venta, fiscal, emailCliente }) {
       <BotonSecundario onClick={() => abrirDocumento(htmlTicket(venta, fiscal))} icon={Receipt}>Ticket</BotonSecundario>
       <BotonSecundario onClick={enviar} icon={Mail}>Enviar</BotonSecundario>
       {emailCliente && <BotonSecundario onClick={enviarEmailCliente} icon={Mail}>Enviar ticket por email</BotonSecundario>}
-      {venta.factura
+      {esDevolucion(venta) ? null : venta.factura
         ? <BotonPrimario onClick={() => abrirDocumento(htmlFactura(venta, fiscal))} icon={Receipt}>Factura {venta.factura.numero}</BotonPrimario>
         : <BotonPrimario onClick={() => setModalFac(true)} icon={Receipt}>Convertir en factura</BotonPrimario>}
       <ModalConvertirFactura open={modalFac} onClose={() => setModalFac(false)} venta={venta} fiscal={fiscal} />
@@ -2078,7 +2083,141 @@ function NotasVenta({ venta }) {
   );
 }
 
-function HistorialVentas({ ventas, userRole, clientes }) {
+// ════════════════════════════════════════════════════════════════════
+// DEVOLUCIONES / ANULACIONES
+//  · Solo superadmin y responsable de recepción.
+//  · Nunca se borra el ticket original: se emite un ticket rectificativo
+//    (serie R / SGR) con importes en negativo, que resta en caja y en
+//    estadísticas, y se devuelve el stock.
+//  · Venta pendiente de pago: solo se puede anular entera (deja de deberse).
+// ════════════════════════════════════════════════════════════════════
+const ROLES_DEVOLUCION = ["superadmin", "responsable_recepcion"];
+const udsDevueltas = (v, i) => Number(v.unidadesDevueltas?.[i]) || 0;
+const udsPorDevolver = (v, i) => Math.max(0, (Number(v.items?.[i]?.cantidad) || 0) - udsDevueltas(v, i));
+const ventaDevolvible = (v) => !esDevolucion(v) && (v.items || []).some((_, i) => udsPorDevolver(v, i) > 0);
+
+function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
+  const esPendiente = !!venta?.pendiente;
+  const [uds, setUds] = useState([]);
+  const [metodo, setMetodo] = useState(METODOS_PAGO[0]);
+  const [motivo, setMotivo] = useState("");
+  const [empleadoId, setEmpleadoId] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => {
+    if (!open || !venta) return;
+    setUds((venta.items || []).map((_, i) => udsPorDevolver(venta, i)));
+    setMetodo(METODOS_PAGO.includes(venta.metodoPago) ? venta.metodoPago : METODOS_PAGO[0]);
+    setMotivo(""); setGuardando(false);
+    setEmpleadoId(empleados?.datos?.[0]?.id || "");
+  }, [open, venta?.id]);
+  if (!open || !venta) return null;
+
+  const items = venta.items || [];
+  const lineas = items.map((it, i) => {
+    const q = Number(uds[i]) || 0, c = Number(it.cantidad) || 1, k = q / c;
+    return { it, i, q, base: r2((Number(it.baseImponible) || 0) * k), cuota: r2((Number(it.cuotaIVA) || 0) * k), subtotal: r2((Number(it.subtotal) || 0) * k) };
+  }).filter((l) => l.q > 0);
+  const totalDev = lineas.reduce((s, l) => s + l.subtotal, 0);
+  const todo = items.every((_, i) => (Number(uds[i]) || 0) >= udsPorDevolver(venta, i));
+
+  async function confirmar() {
+    if (lineas.length === 0) { alert("Marca al menos una unidad para devolver."); return; }
+    if (esPendiente && !todo) { alert("Esta venta está pendiente de pago: solo se puede anular entera."); return; }
+    if (!motivo.trim()) { alert("Indica el motivo (p. ej. «error al cobrar» o «devolución del cliente»)."); return; }
+    const textoMetodo = esPendiente ? "se quitará lo que debe el cliente" : `se devuelven ${euros(totalDev)} en ${nombreMetodo(metodo)}`;
+    if (!confirm(`¿${todo && !venta.devoluciones?.length ? "Anular" : "Registrar devolución de"} la venta ${venta.numeroTicket}?\n\n${lineas.map((l) => `${l.q}× ${l.it.nombre}`).join("\n")}\n\nSe emite un ticket de devolución, el stock vuelve a la tienda y ${textoMetodo}.`)) return;
+    setGuardando(true);
+    try {
+      const ahora = new Date();
+      const numero = await siguienteNumeroDoc("devolucion", ahora);
+      const empleado = empleados?.datos?.find((e) => e.id === empleadoId);
+      const base = r2(lineas.reduce((s, l) => s + l.base, 0)), cuota = r2(lineas.reduce((s, l) => s + l.cuota, 0));
+      const datos = {
+        numeroTicket: numero, tipoDoc: "devolucion",
+        devolucionDe: { id: venta.id, numeroTicket: venta.numeroTicket, ...(venta.factura ? { factura: venta.factura.numero } : {}) },
+        motivoDevolucion: motivo.trim(),
+        empleadoId: empleadoId || "", empleadoNombre: empleado?.nombre || "—",
+        metodoPago: esPendiente ? PENDIENTE_PAGO : metodo,
+        ...(venta.clienteId ? { clienteId: venta.clienteId, clienteNombre: venta.clienteNombre || "", numeroSocio: venta.numeroSocio || "" } : {}),
+        baseImponibleTotal: -base, cuotaIVATotal: -cuota, total: -r2(base + cuota),
+        items: lineas.map((l) => ({
+          productoId: l.it.productoId || "", nombre: l.it.nombre, cantidad: -l.q,
+          precioUnitarioSinIVA: Number(l.it.precioUnitarioSinIVA) || 0, porcentajeIVA: l.it.porcentajeIVA,
+          baseImponible: -l.base, cuotaIVA: -l.cuota, subtotal: -l.subtotal,
+        })),
+      };
+      const ref = await crearDoc("proshop_ventas", datos);
+      const nuevasUds = items.map((_, i) => udsDevueltas(venta, i) + (lineas.find((l) => l.i === i)?.q || 0));
+      const completa = items.every((it, i) => nuevasUds[i] >= (Number(it.cantidad) || 0));
+      await actualizarDoc("proshop_ventas", venta.id, {
+        unidadesDevueltas: nuevasUds,
+        estadoDevolucion: completa ? "total" : "parcial",
+        devoluciones: [...(venta.devoluciones || []), { id: ref.id, numeroTicket: numero }],
+        ...(esPendiente ? { pendiente: false, anuladaPendiente: true } : {}),
+      });
+      for (const l of lineas) {
+        if (!l.it.productoId) continue;
+        try {
+          await actualizarDoc("proshop_productos", l.it.productoId, { stockActual: increment(l.q) });
+          await crearDoc("proshop_movimientosStock", { productoId: l.it.productoId, tipo: "devolucion", cantidad: l.q, motivo: `Devolución ${numero} (ticket ${venta.numeroTicket})`, empleadoId: empleadoId || "" });
+        } catch (e) { console.warn("stock devolución:", e); }
+      }
+      onHecha?.({ ...datos, id: ref.id, creadoEn: new Date() });
+      onClose();
+    } catch (e) { alert("No se pudo registrar la devolución: " + (e?.message || e)); }
+    setGuardando(false);
+  }
+
+  const inputPeq = "w-16 border border-[#E5E7EB] rounded-lg px-2 py-1 text-sm text-center bg-white";
+  return (
+    <Modal open={open} onClose={onClose} title={`Devolver / anular · ${venta.numeroTicket}`}>
+      <p className="text-xs text-[#4B5563] mb-3">Elige qué se devuelve. El ticket original no se borra: se emite un ticket de devolución con su propio número.</p>
+      <div className="space-y-2 mb-4">
+        {items.map((it, i) => {
+          const max = udsPorDevolver(venta, i);
+          return (
+            <div key={i} className="flex items-center justify-between gap-2 text-sm border-b border-[#F0F1F3] pb-2 last:border-0">
+              <div className="min-w-0">
+                <p className="text-[#111827] truncate">{it.cantidad}× {it.nombre}</p>
+                <p className="text-xs text-[#4B5563]">{euros(it.subtotal)}{udsDevueltas(venta, i) > 0 && ` · ya devueltas ${udsDevueltas(venta, i)}`}</p>
+              </div>
+              {max > 0
+                ? <label className="flex items-center gap-1.5 text-xs text-[#4B5563]">Devolver
+                    <input type="number" min="0" max={max} step="1" inputMode="numeric" disabled={esPendiente} className={inputPeq} value={uds[i] ?? 0}
+                      onChange={(e) => { const n = Math.max(0, Math.min(max, Math.floor(Number(e.target.value) || 0))); setUds((u) => u.map((x, j) => (j === i ? n : x))); }} />
+                  </label>
+                : <Badge tone="rojo">Devuelto</Badge>}
+            </div>
+          );
+        })}
+      </div>
+      {esPendiente
+        ? <p className="text-xs text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded-lg p-2.5 mb-3">Esta venta estaba pendiente de pago: al anularla, el cliente deja de deberla. No se devuelve dinero.</p>
+        : <Field label="Cómo se devuelve el dinero">
+            <select className={inputCls} value={metodo} onChange={(e) => setMetodo(e.target.value)}>
+              {METODOS_PAGO.map((m) => <option key={m} value={m}>{nombreMetodo(m)}</option>)}
+            </select>
+          </Field>}
+      <Field label="Motivo *">
+        <input className={inputCls} placeholder="Ej.: error al cobrar, talla equivocada, producto defectuoso…" value={motivo} onChange={(e) => setMotivo(e.target.value)} />
+      </Field>
+      {empleados?.datos?.length > 0 && (
+        <Field label="Empleado que la hace">
+          <select className={inputCls} value={empleadoId} onChange={(e) => setEmpleadoId(e.target.value)}>
+            {empleados.datos.map((e) => <option key={e.id} value={e.id}>{e.nombre}</option>)}
+          </select>
+        </Field>
+      )}
+      <div className="flex items-center justify-between bg-[#FBE9E7] rounded-xl p-3 mb-4">
+        <span className="text-sm font-medium text-[#C64B3F]">{esPendiente ? "Se anula" : "A devolver"}</span>
+        <span className="text-base font-bold text-[#C64B3F]">{euros(totalDev)}</span>
+      </div>
+      <BotonPrimario icon={RotateCcw} onClick={confirmar} disabled={guardando || lineas.length === 0}>{guardando ? "Guardando…" : todo && !venta.devoluciones?.length ? "Anular venta completa" : "Registrar devolución"}</BotonPrimario>
+    </Modal>
+  );
+}
+
+function HistorialVentas({ ventas, userRole, clientes, empleados }) {
   const [filtroCliente, setFiltroCliente] = useState("");
   const [conCliente, setConCliente] = useState("todas");
   const lista = useMemo(() => {
@@ -2095,6 +2234,8 @@ function HistorialVentas({ ventas, userRole, clientes }) {
   const setAbierta = (v) => setAbiertaId(v ? v.id : null);
   const fiscal = useDatosFiscales();
   const [modalFiscal, setModalFiscal] = useState(false);
+  const [modalDev, setModalDev] = useState(false);
+  const puedeDevolver = ROLES_DEVOLUCION.includes(userRole);
   return (
     <div>
       <Cabecera titulo="Historial de ventas" subtitulo="Todos los tickets (facturas simplificadas) y facturas emitidas, con IVA desglosado.">
@@ -2135,6 +2276,8 @@ function HistorialVentas({ ventas, userRole, clientes }) {
                     <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: `${GOLD}22`, color: "#8A6A2E" }}><Receipt size={14} /></div>
                     <span className="text-[#111827] font-medium">{/^[A-Z]/.test(String(v.numeroTicket)) ? v.numeroTicket : "#" + v.numeroTicket}</span>{v.notas && <span title={v.notas} className="ml-1.5 text-xs text-[#4B5563]">📝</span>}
                     {v.factura && <Badge tone="verde">{v.factura.numero}</Badge>}
+                    {esDevolucion(v) && <Badge tone="rojo">Devolución</Badge>}
+                    {v.estadoDevolucion && <Badge tone="rojo">{v.estadoDevolucion === "total" ? (v.anuladaPendiente ? "Anulada" : "Devuelta") : "Dev. parcial"}</Badge>}
                   </div>
                 </td>
                 <td className="px-5 py-3 text-[#4B5563]">{fechaCorta(v.creadoEn)} · {horaCorta(v.creadoEn)}</td>
@@ -2143,7 +2286,7 @@ function HistorialVentas({ ventas, userRole, clientes }) {
                 <td className="px-5 py-3"><Badge>{v.metodoPago}</Badge></td>
                 <td className="px-5 py-3 text-[#4B5563]">{euros(v.baseImponibleTotal)}</td>
                 <td className="px-5 py-3 text-[#4B5563]">{euros(v.cuotaIVATotal)}</td>
-                <td className="px-5 py-3 font-semibold" style={{ color: PRIMARY }}>{euros(v.total)}</td>
+                <td className="px-5 py-3 font-semibold" style={{ color: esDevolucion(v) ? DESTRUCTIVE : PRIMARY }}>{euros(v.total)}</td>
               </tr>
             ))}
             {lista.length === 0 && <tr><td colSpan={8} className="px-5 py-8 text-center text-[#4B5563]">{ventas.datos.length === 0 ? "Sin ventas registradas todavía." : "Ninguna venta coincide con el filtro."}</td></tr>}
@@ -2151,15 +2294,17 @@ function HistorialVentas({ ventas, userRole, clientes }) {
         </table>
       </Tarjeta>
 
-      <Modal open={!!abierta} onClose={() => setAbierta(null)} title={abierta ? `Ticket ${abierta.numeroTicket}` : ""}>
+      <Modal open={!!abierta} onClose={() => setAbierta(null)} title={abierta ? `${esDevolucion(abierta) ? "Devolución" : "Ticket"} ${abierta.numeroTicket}` : ""}>
         {abierta && (
           <div className="text-sm">
             <p className="text-[#4B5563] mb-3">{fechaCorta(abierta.creadoEn)} · {horaCorta(abierta.creadoEn)} · {abierta.empleadoNombre} · {abierta.metodoPago}</p>
+            {esDevolucion(abierta) && <p className="text-[#C64B3F] mb-3 -mt-2">Devolución del ticket <button className="underline font-medium" onClick={() => setAbiertaId(abierta.devolucionDe?.id)}>{abierta.devolucionDe?.numeroTicket}</button>{abierta.motivoDevolucion ? ` · Motivo: ${abierta.motivoDevolucion}` : ""}</p>}
+            {abierta.devoluciones?.length > 0 && <p className="text-[#C64B3F] mb-3 -mt-2">{abierta.anuladaPendiente ? "Anulada" : "Devoluciones"}: {abierta.devoluciones.map((d, i) => <span key={d.id}>{i > 0 && ", "}<button className="underline font-medium" onClick={() => setAbiertaId(d.id)}>{d.numeroTicket}</button></span>)}</p>}
             {abierta.clienteNombre && <p className="text-[#4B5563] mb-3 -mt-2">Cliente: <b className="text-[#111827]">{abierta.clienteNombre}</b>{abierta.numeroSocio ? ` · Socio ${abierta.numeroSocio}` : ""}</p>}
             <div className="space-y-1.5 mb-3">
               {abierta.items?.map((it, i) => (
                 <div key={i} className="flex justify-between">
-                  <span className="text-[#111827]">{it.cantidad}× {it.nombre}</span>
+                  <span className="text-[#111827]">{it.cantidad}× {it.nombre}{udsDevueltas(abierta, i) > 0 && <span className="text-xs text-[#C64B3F]"> · devueltas {udsDevueltas(abierta, i)}</span>}</span>
                   <span className="text-[#4B5563]">{euros(it.subtotal)}</span>
                 </div>
               ))}
@@ -2174,9 +2319,16 @@ function HistorialVentas({ ventas, userRole, clientes }) {
             <NotasVenta venta={abierta} />
             {abierta.factura && <p className="text-xs text-[#2E7D4F] mt-3">Facturado a {abierta.factura.cliente?.nombre} ({abierta.factura.cliente?.nif}) · factura {abierta.factura.numero}</p>}
             <AccionesDocumento venta={abierta} fiscal={fiscal} emailCliente={clientes.datos.find((c) => c.id === abierta.clienteId)?.email} />
+            {puedeDevolver && ventaDevolvible(abierta) && (
+              <button onClick={() => setModalDev(true)} className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#F3C5BF] text-sm font-medium text-[#C64B3F] hover:bg-[#FBE9E7] transition-colors">
+                <RotateCcw size={15} /> Devolver / anular venta
+              </button>
+            )}
           </div>
         )}
       </Modal>
+      <ModalDevolucion open={modalDev && !!abierta} onClose={() => setModalDev(false)} venta={abierta} empleados={empleados}
+        onHecha={(d) => { setAbiertaId(d.id); abrirDocumento(htmlTicket(d, fiscal)); }} />
     </div>
   );
 }
@@ -4185,7 +4337,7 @@ export default function App() {
           {vista === "diario" && userRole === "superadmin" && <DiarioVista db={db} F={MI_AGENDA_F} area="Proshop" ink="#1f2a33" soft="#5C6C62" />}
           {vista === "ventas" && <TPV productos={productos} empleados={empleados} clientes={clientes} ofertas={ofertas} />}
           {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} />}
-          {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} />}
+          {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} empleados={empleados} />}
           {vista === "pendientes" && <VentasPendientes ventas={ventas} />}
           {vista === "clientes" && <Clientes clientes={clientes} ventas={ventas} userRole={userRole} />}
           {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb />}
