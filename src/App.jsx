@@ -2138,8 +2138,9 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
                     <Plus size={13} color="white" strokeWidth={2.5} />
                   </div>
                 </div>
-                <p className="text-xs font-medium text-[#111827] line-clamp-2 leading-snug">{p.nombre}</p>
-                <p className="text-[11px] text-[#4B5563] mb-1">{p.categoria}</p>
+                <p className="text-[11px] font-medium text-[#111827] line-clamp-2 leading-snug">{p.nombre}</p>
+                <p className="text-[10px] text-[#4B5563] truncate">{p.categoria}</p>
+                <p className="text-[10px] font-mono text-[#4B5563] truncate mb-1" title={p.codigoBarras || ""}>{p.codigoBarras ? p.codigoBarras : <span className="font-sans text-[#9CA3AF]">Sin código</span>}</p>
                 {(() => {
                   const pr = precioDe(p);
                   if (!pr.campana) return <p className="text-sm font-bold" style={{ color: PRIMARY }}>{euros(pr.precioConIVA)}</p>;
