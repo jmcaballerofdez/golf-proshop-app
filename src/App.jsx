@@ -1552,7 +1552,8 @@ function htmlTicket(v, f) {
   .sub{font-size:12px;text-transform:uppercase}hr{border:0;border-top:2px solid #000;margin:7px 0}table{width:100%;border-collapse:collapse}td{padding:2px 6px 2px 0;vertical-align:top}td:last-child{padding-right:0}
   .tot{font-size:16px;font-weight:bold}.btn{position:fixed;top:8px;right:8px;font-family:Arial;padding:8px 12px;background:#2563EB;color:#fff!important;border:0;border-radius:6px}@media print{.btn{display:none}}</style></head><body>
   <button class="btn" onclick="print()">Imprimir / PDF</button>
-  <div class="c"><h1>${escH(f.nombreComercial)}</h1><div class="sub">Proshop · Golf Ciudad Real</div><div style="margin-top:6px;font-size:12px">${emisorHTML(f)}</div></div><hr>
+  <div class="c"><h1>${escH(f.nombreComercial)}</h1><div style="font-size:12px"><b>${escH(f.titular)}</b><br>NIF ${escH(f.nif || "—")}</div>
+  <div style="margin-top:8px;font-size:12px"><div class="sub">Proshop · Golf Ciudad Real</div>${f.direccionTienda ? escH(f.direccionTienda) : ""}</div></div><hr>
   <div class="c"><b>${esDevolucion(v) ? "FACTURA SIMPLIFICADA RECTIFICATIVA<br>(DEVOLUCIÓN)" : "FACTURA SIMPLIFICADA"}</b><br>Nº ${escH(v.numeroTicket)}<br>${d.toLocaleDateString("es-ES")} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}${esDevolucion(v) && v.devolucionDe ? `<br>Rectifica al nº ${escH(v.devolucionDe.numeroTicket)}${v.devolucionDe.factura ? " (factura " + escH(v.devolucionDe.factura) + ")" : ""}` : ""}${esDevolucion(v) && v.motivoDevolucion ? `<br>Motivo: ${escH(v.motivoDevolucion)}` : ""}</div><hr>
   <table><tr><td><b>Ud</b></td><td><b>Artículo</b></td><td class="n"><b>Importe</b></td></tr>${lineas}</table><hr>
   ${ahorroTicket(v) > 0.004 ? `<table><tr><td>Descuentos aplicados</td><td class="n">-${eurH(ahorroTicket(v))}</td></tr></table>` : ""}<table><tr class="tot"><td>TOTAL</td><td class="n">${eurH(v.total)}</td></tr></table><div style="font-size:12px">IVA incluido</div><hr>
@@ -1728,10 +1729,11 @@ function ModalDatosFiscales({ open, onClose, fiscal }) {
       {campo("nombreComercial", "Nombre comercial")}
       {campo("titular", "Titular")}
       {campo("nif", "NIF")}
-      {campo("direccion", "Dirección")}
+      {campo("direccion", "Tu dirección (solo sale en las facturas)")}
       <div className="grid grid-cols-2 gap-3">{campo("cp", "Código postal")}{campo("ciudad", "Ciudad")}</div>
       <div className="grid grid-cols-2 gap-3">{campo("telefono", "Teléfono")}{campo("email", "Email")}</div>
       {campo("web", "Web")}
+      {campo("direccionTienda", "Dirección del club (sale en el ticket en lugar de la tuya)")}
       {campo("pie", "Texto al pie del ticket")}
       <div className="grid grid-cols-2 gap-3">{campoCont(SERIE_FACTURA, `Último nº factura ${SERIE_FACTURA} (${anio})`)}{campoCont(SERIE_TICKET, `Último nº ticket ${SERIE_TICKET} (${anio})`)}</div>
       <p className="text-xs text-[#4B5563] mb-3">Hasta el 31/12/2026: series F (facturas) y T (tickets). Desde el 1/1/2027: SG (facturas, SG0001-27) y SGT (tickets, SGT000001-27), empezando en 1.</p>
