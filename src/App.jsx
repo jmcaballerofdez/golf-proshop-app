@@ -2170,19 +2170,20 @@ function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
 
   const inputPeq = "w-16 border border-[#E5E7EB] rounded-lg px-2 py-1 text-sm text-center bg-white";
   return (
-    <Modal open={open} onClose={onClose} title={`Devolver / anular · ${venta.numeroTicket}`}>
-      <p className="text-xs text-[#4B5563] mb-3">Elige qué se devuelve. El ticket original no se borra: se emite un ticket de devolución con su propio número.</p>
-      <div className="space-y-2 mb-4">
+    <Modal wide open={open} onClose={onClose} title={`Devolver / anular · ${venta.numeroTicket}`}>
+      <p className="text-sm text-[#4B5563] leading-relaxed mb-5">Elige qué se devuelve. El ticket original no se borra: se emite un ticket de devolución con su propio número.</p>
+      <p className="text-[13px] font-medium text-[#111827] mb-2">Productos del ticket</p>
+      <div className="space-y-2.5 mb-6">
         {items.map((it, i) => {
           const max = udsPorDevolver(venta, i);
           return (
-            <div key={i} className="flex items-center justify-between gap-2 text-sm border-b border-[#F0F1F3] pb-2 last:border-0">
-              <div className="min-w-0">
-                <p className="text-[#111827] truncate">{it.cantidad}× {it.nombre}</p>
-                <p className="text-xs text-[#4B5563]">{euros(it.subtotal)}{udsDevueltas(venta, i) > 0 && ` · ya devueltas ${udsDevueltas(venta, i)}`}</p>
+            <div key={i} className="flex items-center justify-between gap-4 text-sm rounded-xl border border-[#E5E7EB] px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-[#111827] font-medium leading-snug">{it.cantidad}× {it.nombre}</p>
+                <p className="text-xs text-[#4B5563] mt-1">{euros(it.subtotal)}{udsDevueltas(venta, i) > 0 && ` · ya devueltas ${udsDevueltas(venta, i)}`}</p>
               </div>
               {max > 0
-                ? <label className="flex items-center gap-1.5 text-xs text-[#4B5563]">Devolver
+                ? <label className="flex items-center gap-2 text-xs text-[#4B5563] flex-shrink-0">Devolver
                     <input type="number" min="0" max={max} step="1" inputMode="numeric" disabled={esPendiente} className={inputPeq} value={uds[i] ?? 0}
                       onChange={(e) => { const n = Math.max(0, Math.min(max, Math.floor(Number(e.target.value) || 0))); setUds((u) => u.map((x, j) => (j === i ? n : x))); }} />
                   </label>
@@ -2192,7 +2193,7 @@ function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
         })}
       </div>
       {esPendiente
-        ? <p className="text-xs text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded-lg p-2.5 mb-3">Esta venta estaba pendiente de pago: al anularla, el cliente deja de deberla. No se devuelve dinero.</p>
+        ? <p className="text-sm text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded-xl px-4 py-3 leading-relaxed mb-5">Esta venta estaba pendiente de pago: al anularla, el cliente deja de deberla. No se devuelve dinero.</p>
         : <Field label="Cómo se devuelve el dinero">
             <select className={inputCls} value={metodo} onChange={(e) => setMetodo(e.target.value)}>
               {METODOS_PAGO.map((m) => <option key={m} value={m}>{nombreMetodo(m)}</option>)}
@@ -2208,7 +2209,7 @@ function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
           </select>
         </Field>
       )}
-      <div className="flex items-center justify-between bg-[#FBE9E7] rounded-xl p-3 mb-4">
+      <div className="flex items-center justify-between bg-[#FBE9E7] rounded-xl px-4 py-3.5 mt-2 mb-5">
         <span className="text-sm font-medium text-[#C64B3F]">{esPendiente ? "Se anula" : "A devolver"}</span>
         <span className="text-base font-bold text-[#C64B3F]">{euros(totalDev)}</span>
       </div>
