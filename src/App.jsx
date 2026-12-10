@@ -22,7 +22,7 @@ import { BookOpen,
   GraduationCap, Wrench, Wallet, Home, Banknote, Lock, Unlock,
   Mail, UserPlus, Shield, Loader2, Settings2, AlertOctagon, ClipboardCheck,
   Globe, ImagePlus, Star, ZoomIn, Contact, Upload, Download, Search, RotateCcw, Printer, MessageCircle, Gift,
-  BarChart3, Truck, PackagePlus, TrendingUp, TrendingDown,
+  BarChart3, Truck, PackagePlus, TrendingUp, TrendingDown, SlidersHorizontal,
 } from "lucide-react";
 
 // ─── Firebase Config ───────────────────────────────────────────────
@@ -1563,7 +1563,7 @@ function CodigoBarras({ codigo, alto = 28, className = "" }) {
 }
 
 function ModalProducto({ open, onClose, producto, categorias, productos = [] }) {
-  const vacio = { nombre: "", categoria: categorias[0]?.nombre || "", precioVentaSinIVA: "", porcentajeIVA: IVA_DEFECTO, codigoBarras: "", imagen: "", stockActual: 0, stockMinimo: 3, unidad: "ud", proveedor: "", precioCoste: "", activo: true, web: WEB_VACIO };
+  const vacio = { nombre: "", categoria: categorias[0]?.nombre || "", precioVentaSinIVA: "", porcentajeIVA: IVA_DEFECTO, codigoBarras: "", imagen: "", stockActual: 0, stockMinimo: 3, unidad: "ud", proveedor: "", precioCoste: "", color: "", talla: "", activo: true, web: WEB_VACIO };
   const [form, setForm] = useState(vacio);
   const [idNuevo] = useState(() => doc(coleccionClub("proshop_productos")).id);
   const [guardando, setGuardando] = useState(false);
@@ -1578,7 +1578,7 @@ function ModalProducto({ open, onClose, producto, categorias, productos = [] }) 
     try {
       const pa = Number(form.web?.precioAnterior) || null;
       const web = { ...WEB_VACIO, ...(form.web || {}), precioAnterior: pa && pa > 0 ? pa : null };
-      const data = { ...form, codigoBarras: normCodigo(form.codigoBarras), web, precioVentaSinIVA: Number(form.precioVentaSinIVA) || 0, porcentajeIVA: Number(form.porcentajeIVA) || 0, precioCoste: Number(String(form.precioCoste ?? "").replace(",", ".")) || 0, stockActual: Number(form.stockActual) || 0, stockMinimo: Number(form.stockMinimo) || 0 };
+      const data = { ...form, color: (form.color || "").trim(), talla: (form.talla || "").trim(), codigoBarras: normCodigo(form.codigoBarras), web, precioVentaSinIVA: Number(form.precioVentaSinIVA) || 0, porcentajeIVA: Number(form.porcentajeIVA) || 0, precioCoste: Number(String(form.precioCoste ?? "").replace(",", ".")) || 0, stockActual: Number(form.stockActual) || 0, stockMinimo: Number(form.stockMinimo) || 0 };
       delete data.id;
       if (producto) await actualizarDoc("proshop_productos", producto.id, data);
       else await setDoc(docClub("proshop_productos", productoId), { ...data, creadoEn: serverTimestamp() });
@@ -1611,6 +1611,14 @@ function ModalProducto({ open, onClose, producto, categorias, productos = [] }) 
         </Field>
         <Field label="Proveedor (opcional)">
           <input className={inputCls} value={form.proveedor} onChange={(e) => setForm({ ...form, proveedor: e.target.value })} />
+        </Field>
+        <Field label="Color (opcional)">
+          <input list="lista-colores" className={inputCls} placeholder="Ej.: Negro, Blanco, Azul marino" value={form.color || ""} onChange={(e) => setForm({ ...form, color: e.target.value })} />
+          <datalist id="lista-colores">{valoresUnicos(productos.map((p) => p.color)).map((c) => <option key={c} value={c} />)}</datalist>
+        </Field>
+        <Field label="Talla (opcional)">
+          <input list="lista-tallas" className={inputCls} placeholder="Ej.: M, 42, Regular, Stiff" value={form.talla || ""} onChange={(e) => setForm({ ...form, talla: e.target.value })} />
+          <datalist id="lista-tallas">{valoresUnicos(productos.map((p) => p.talla)).map((c) => <option key={c} value={c} />)}</datalist>
         </Field>
         <Field label="Precio de coste sin IVA (€) — para calcular márgenes">
           <input type="text" inputMode="decimal" placeholder="Lo que te cuesta al proveedor" className={inputCls} value={form.precioCoste ?? ""} onChange={(e) => setForm({ ...form, precioCoste: e.target.value })} />
@@ -2108,6 +2116,106 @@ function AjustesCaja({ lineas, ajustes, ajustar, dtoTicket, setDtoTicket, descue
   );
 }
 
+// ─── Filtros del TPV (familia, sección, marca, color, talla, precio…) ──
+const FILTROS_TPV_VACIO = { familia: "", seccion: "", marca: "", color: "", talla: "", precioMin: "", precioMax: "", conStock: false, enOferta: false, orden: "nombre" };
+const marcaDe = (p) => (p.web?.marca || p.marca || "").trim();
+function valoresUnicos(lista) {
+  const m = new Map();
+  for (const v of lista) { const t = String(v ?? "").trim(); if (t && !m.has(normTxt(t))) m.set(normTxt(t), t); }
+  return [...m.values()].sort((a, b) => a.localeCompare(b, "es"));
+}
+function contarFiltrosTPV(f) {
+  return ["familia", "seccion", "marca", "color", "talla", "precioMin", "precioMax"].filter((k) => String(f[k] ?? "").trim()).length + (f.conStock ? 1 : 0) + (f.enOferta ? 1 : 0);
+}
+function filtrarProductosTPV(productos, busqueda, f, precioConIVADe) {
+  const palabras = normTxt(busqueda).split(/\s+/).filter(Boolean);
+  const cod = normCodigo(busqueda);
+  const aNum = (x) => { const n = parseFloat(String(x ?? "").replace(",", ".")); return isFinite(n) ? n : null; };
+  const min = aNum(f.precioMin), max = aNum(f.precioMax);
+  const igual = (a, b) => !b || normTxt(a) === normTxt(b);
+  const lista = productos.filter((p) => {
+    if (palabras.length) {
+      const texto = normTxt([p.nombre, p.categoria, marcaDe(p), p.color, p.talla, p.proveedor, p.web?.nombre].join(" "));
+      if (!palabras.every((w) => texto.includes(w)) && !(cod && normCodigo(p.codigoBarras).includes(cod))) return false;
+    }
+    if (!igual(p.categoria, f.familia) || !igual(marcaDe(p), f.marca) || !igual(p.color, f.color) || !igual(p.talla, f.talla)) return false;
+    if (f.seccion && !(p.web?.publicar && p.web?.seccion === f.seccion)) return false;
+    if (f.conStock && !((Number(p.stockActual) || 0) > 0)) return false;
+    const pr = precioConIVADe(p);
+    if (min !== null && pr < min - 0.004) return false;
+    if (max !== null && pr > max + 0.004) return false;
+    if (f.enOferta && !(pr < (Number(p.precioVentaSinIVA) || 0) * (1 + (Number(p.porcentajeIVA) || 0) / 100) - 0.004)) return false;
+    return true;
+  });
+  const porNombre = (a, b) => (a.nombre || "").localeCompare(b.nombre || "", "es");
+  const orden = {
+    nombre: porNombre,
+    precio_asc: (a, b) => precioConIVADe(a) - precioConIVADe(b) || porNombre(a, b),
+    precio_desc: (a, b) => precioConIVADe(b) - precioConIVADe(a) || porNombre(a, b),
+    stock: (a, b) => (Number(b.stockActual) || 0) - (Number(a.stockActual) || 0) || porNombre(a, b),
+  }[f.orden] || porNombre;
+  return lista.sort(orden);
+}
+function FiltrosTPV({ filtros, setFiltros, opciones, abierto, setAbierto, numFiltros, resultados, total }) {
+  const set = (c) => setFiltros((f) => ({ ...f, ...c }));
+  const sel = "border border-[#E5E7EB] rounded-lg px-2.5 py-2 text-sm bg-white text-[#111827] w-full";
+  const Desplegable = ({ label, campo, valores }) => valores.length === 0 ? null : (
+    <label className="text-xs text-[#4B5563]">{label}
+      <select className={cx(sel, "mt-1")} value={filtros[campo]} onChange={(e) => set({ [campo]: e.target.value })}>
+        <option value="">Todos</option>
+        {valores.map((v) => (Array.isArray(v) ? <option key={v[0]} value={v[0]}>{v[1]}</option> : <option key={v} value={v}>{v}</option>))}
+      </select>
+    </label>
+  );
+  return (
+    <div className="mb-4">
+      {opciones.familias.length > 1 && (
+        <div className="flex gap-1.5 overflow-x-auto pb-1 mb-2">
+          {["", ...opciones.familias].map((fam) => (
+            <button key={fam || "todas"} onClick={() => set({ familia: fam })}
+              className={cx("px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap transition-colors", filtros.familia === fam ? "text-white border-transparent" : "text-[#111827] border-[#E5E7EB] bg-white hover:bg-[#F3F4F6]")}
+              style={filtros.familia === fam ? { background: PRIMARY } : {}}>{fam || "Todas las familias"}</button>
+          ))}
+        </div>
+      )}
+      <div className="flex items-center gap-3 flex-wrap text-xs">
+        <button onClick={() => setAbierto(!abierto)} className="flex items-center gap-1.5 font-medium px-3 py-1.5 rounded-lg border border-[#E5E7EB] bg-white hover:bg-[#F3F4F6]">
+          <SlidersHorizontal size={13} /> Más filtros{numFiltros > 0 && <span className="ml-0.5 px-1.5 rounded-full text-white" style={{ background: PRIMARY }}>{numFiltros}</span>}
+        </button>
+        <select className="border border-[#E5E7EB] rounded-lg px-2 py-1.5 bg-white" value={filtros.orden} onChange={(e) => set({ orden: e.target.value })} title="Ordenar">
+          <option value="nombre">Orden: nombre A-Z</option>
+          <option value="precio_asc">Precio: de menor a mayor</option>
+          <option value="precio_desc">Precio: de mayor a menor</option>
+          <option value="stock">Más stock primero</option>
+        </select>
+        <span className="text-[#4B5563]">{resultados} de {total} artículos</span>
+        {numFiltros > 0 && <button onClick={() => setFiltros((f) => ({ ...FILTROS_TPV_VACIO, orden: f.orden }))} className="font-medium hover:underline text-[#C64B3F]">Quitar filtros</button>}
+      </div>
+      {abierto && (
+        <div className="mt-3 p-4 rounded-xl border border-[#E5E7EB] bg-white grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <Desplegable label="Sección" campo="seccion" valores={opciones.secciones} />
+          <Desplegable label="Marca" campo="marca" valores={opciones.marcas} />
+          <Desplegable label="Color" campo="color" valores={opciones.colores} />
+          <Desplegable label="Talla" campo="talla" valores={opciones.tallas} />
+          <label className="text-xs text-[#4B5563]">Precio desde (€)
+            <input type="text" inputMode="decimal" placeholder="0" className={cx(sel, "mt-1")} value={filtros.precioMin} onChange={(e) => set({ precioMin: e.target.value })} />
+          </label>
+          <label className="text-xs text-[#4B5563]">Precio hasta (€)
+            <input type="text" inputMode="decimal" placeholder="Sin límite" className={cx(sel, "mt-1")} value={filtros.precioMax} onChange={(e) => set({ precioMax: e.target.value })} />
+          </label>
+          <label className="flex items-center gap-2 text-sm text-[#111827] col-span-2 sm:col-span-1">
+            <input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={filtros.conStock} onChange={(e) => set({ conStock: e.target.checked })} /> Solo con stock
+          </label>
+          <label className="flex items-center gap-2 text-sm text-[#111827] col-span-2 sm:col-span-1">
+            <input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={filtros.enOferta} onChange={(e) => set({ enOferta: e.target.checked })} /> Solo en oferta
+          </label>
+          {opciones.colores.length === 0 && opciones.tallas.length === 0 && <p className="col-span-full text-xs text-[#9CA3AF]">Para filtrar por color o talla, ponlos en la ficha de cada producto (Productos → editar).</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TPV({ productos, empleados, clientes, ofertas, bonos }) {
   const fiscal = useDatosFiscales();
   const [ultimaVenta, setUltimaVenta] = useState(null);
@@ -2126,7 +2234,8 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
   const [ajustes, setAjustes] = useState({}); // { [productoId]: { precioPVP, dtoTipo, dtoValor } }
   const [dtoTicket, setDtoTicket] = useState({ tipo: "porcentaje", valor: "" });
 
-  const disponibles = productos.datos.filter((p) => p.activo !== false && ((p.nombre || "").toLowerCase().includes(busqueda.trim().toLowerCase()) || (normCodigo(busqueda) && normCodigo(p.codigoBarras).includes(normCodigo(busqueda)))));
+  const [filtros, setFiltros] = useState(FILTROS_TPV_VACIO);
+  const [masFiltros, setMasFiltros] = useState(false);
   const [avisoScan, setAvisoScan] = useState(null); // { ok, texto }
   useEffect(() => { if (!avisoScan) return; const t = setTimeout(() => setAvisoScan(null), 3000); return () => clearTimeout(t); }, [avisoScan]);
   // Lectura con pistola: busca el código exacto y lo añade al ticket.
@@ -2179,6 +2288,16 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
   // Precio vigente de cada producto según las campañas de oferta en vigor hoy.
   const campanas = ofertas?.datos || [];
   const precioDe = (p) => precioVigente(p, campanas, new Date());
+  const activosTPV = productos.datos.filter((p) => p.activo !== false);
+  const opcionesFiltro = useMemo(() => ({
+    familias: valoresUnicos(activosTPV.map((p) => p.categoria)),
+    secciones: SECCIONES_WEB.filter(([id]) => activosTPV.some((p) => p.web?.seccion === id && p.web?.publicar)),
+    marcas: valoresUnicos(activosTPV.map(marcaDe)),
+    colores: valoresUnicos(activosTPV.map((p) => p.color)),
+    tallas: valoresUnicos(activosTPV.map((p) => p.talla)),
+  }), [productos.datos]);
+  const disponibles = filtrarProductosTPV(activosTPV, busqueda, filtros, (p) => precioDe(p).precioConIVA);
+  const numFiltros = contarFiltrosTPV(filtros);
   // Primero la campaña; encima, los ajustes manuales del cajero (pestaña "Precio y descuentos").
   const { lineas, descuentoTicket } = calcularTicketConAjustes(
     carrito.map((l) => ({ ...l, precio: precioDe(l.producto) })), ajustes, dtoTicket, (p) => precioDe(p).precioSinIVA);
@@ -2306,6 +2425,7 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
             }}
             className={cx(inputCls, avisoScan ? "mb-2" : "mb-4")} />
           {avisoScan && <p className={cx("mb-3 rounded-lg px-3 py-2 text-sm font-medium", avisoScan.ok ? "bg-[#E8F5EE] text-[#1F7A4D]" : "bg-[#FDECEA] text-[#B3261E]")}>{avisoScan.texto}</p>}
+          <FiltrosTPV filtros={filtros} setFiltros={setFiltros} opciones={opcionesFiltro} abierto={masFiltros} setAbierto={setMasFiltros} numFiltros={numFiltros} resultados={disponibles.length} total={activosTPV.length} />
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
             {disponibles.map((p) => (
               <Tarjeta key={p.id} className="p-4 cursor-pointer group" onClick={() => añadir(p)}>
