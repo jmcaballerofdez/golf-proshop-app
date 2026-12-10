@@ -1385,7 +1385,14 @@ function SeccionTiendaOnline({ web, setWeb, productoId, nombreTPV, precioTPV }) 
   );
 }
 
-function ModalProducto({ open, onClose, producto, categorias }) {
+// Código de barras: sin espacios y en mayúsculas, para comparar lo que lee la pistola.
+const normCodigo = (c) => String(c ?? "").replace(/\s+/g, "").toUpperCase();
+function productoPorCodigo(productos, codigo) {
+  const c = normCodigo(codigo);
+  return c ? (productos || []).find((p) => normCodigo(p.codigoBarras) === c) || null : null;
+}
+
+function ModalProducto({ open, onClose, producto, categorias, productos = [] }) {
   const vacio = { nombre: "", categoria: categorias[0]?.nombre || "", precioVentaSinIVA: "", porcentajeIVA: IVA_DEFECTO, codigoBarras: "", stockActual: 0, stockMinimo: 3, unidad: "ud", proveedor: "", activo: true, web: WEB_VACIO };
   const [form, setForm] = useState(vacio);
   const [idNuevo] = useState(() => doc(coleccionClub("proshop_productos")).id);
@@ -1394,13 +1401,14 @@ function ModalProducto({ open, onClose, producto, categorias }) {
   const productoId = producto?.id || idNuevo;
   const precioConIVA = (Number(form.precioVentaSinIVA) || 0) * (1 + (Number(form.porcentajeIVA) || 0) / 100);
 
+  const duplicado = normCodigo(form.codigoBarras) ? productos.find((p) => p.id !== productoId && normCodigo(p.codigoBarras) === normCodigo(form.codigoBarras)) : null;
   async function guardar() {
-    if (!form.nombre.trim() || guardando) return;
+    if (!form.nombre.trim() || guardando || duplicado) return;
     setGuardando(true);
     try {
       const pa = Number(form.web?.precioAnterior) || null;
       const web = { ...WEB_VACIO, ...(form.web || {}), precioAnterior: pa && pa > 0 ? pa : null };
-      const data = { ...form, web, precioVentaSinIVA: Number(form.precioVentaSinIVA) || 0, porcentajeIVA: Number(form.porcentajeIVA) || 0, stockActual: Number(form.stockActual) || 0, stockMinimo: Number(form.stockMinimo) || 0 };
+      const data = { ...form, codigoBarras: normCodigo(form.codigoBarras), web, precioVentaSinIVA: Number(form.precioVentaSinIVA) || 0, porcentajeIVA: Number(form.porcentajeIVA) || 0, stockActual: Number(form.stockActual) || 0, stockMinimo: Number(form.stockMinimo) || 0 };
       delete data.id;
       if (producto) await actualizarDoc("proshop_productos", producto.id, data);
       else await setDoc(docClub("proshop_productos", productoId), { ...data, creadoEn: serverTimestamp() });
@@ -1425,8 +1433,9 @@ function ModalProducto({ open, onClose, producto, categorias }) {
         <Field label="IVA (%)">
           <input type="number" className={inputCls} value={form.porcentajeIVA} onChange={(e) => setForm({ ...form, porcentajeIVA: e.target.value })} />
         </Field>
-        <Field label="Código de barras / SKU (opcional)">
-          <input className={inputCls} value={form.codigoBarras} onChange={(e) => setForm({ ...form, codigoBarras: e.target.value })} />
+        <Field label="Código de barras (pon el cursor aquí y pásalo por la pistola)">
+          <input className={cx(inputCls, duplicado && "border-[#E2685C]")} placeholder="Escanea o escribe el código" value={form.codigoBarras} onChange={(e) => setForm({ ...form, codigoBarras: e.target.value })} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} />
+          {duplicado && <p className="text-xs text-[#E2685C] mt-1">Este código ya lo tiene «{duplicado.nombre}». Cada código solo puede estar en un producto.</p>}
         </Field>
         <Field label="Proveedor (opcional)">
           <input className={inputCls} value={form.proveedor} onChange={(e) => setForm({ ...form, proveedor: e.target.value })} />
@@ -1447,7 +1456,10 @@ function ModalProducto({ open, onClose, producto, categorias }) {
 function Productos({ productos, categorias }) {
   const [modal, setModal] = useState(null); // null | {} | producto
   const [filtro, setFiltro] = useState("Todas");
-  const lista = filtro === "Todas" ? productos.datos : productos.datos.filter((p) => p.categoria === filtro);
+  const [buscarProd, setBuscarProd] = useState("");
+  const q = buscarProd.trim().toLowerCase();
+  const lista = (filtro === "Todas" ? productos.datos : productos.datos.filter((p) => p.categoria === filtro))
+    .filter((p) => !q || (p.nombre || "").toLowerCase().includes(q) || normCodigo(p.codigoBarras).includes(normCodigo(buscarProd)));
 
   return (
     <div>
@@ -1455,6 +1467,7 @@ function Productos({ productos, categorias }) {
         <BotonPrimario onClick={() => setModal({})}>Nuevo producto</BotonPrimario>
       </Cabecera>
 
+      <input className={cx(inputCls, "mb-4")} placeholder="Buscar por nombre o escanear código de barras…" value={buscarProd} onChange={(e) => setBuscarProd(e.target.value)} />
       <div className="flex flex-wrap gap-2 mb-5">
         <PillFiltro activo={filtro === "Todas"} onClick={() => setFiltro("Todas")}>Todas</PillFiltro>
         {categorias.datos.map((c) => (
@@ -1482,7 +1495,7 @@ function Productos({ productos, categorias }) {
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-3">
                       <Avatar nombre={p.nombre} />
-                      <span className="text-[#111827] font-medium">{p.nombre}</span>
+                      <span><span className="block text-[#111827] font-medium">{p.nombre}</span>{p.codigoBarras ? <span className="block text-[11px] text-[#4B5563] font-mono">{p.codigoBarras}</span> : <span className="block text-[11px] text-[#9CA3AF]">Sin código de barras</span>}</span>
                       {p.web?.publicar && <Badge tone={p.web?.fotos?.length ? "verde" : "dorado"}>{p.web?.fotos?.length ? "Web" : "Web · sin foto"}</Badge>}
                     </div>
                   </td>
@@ -1503,7 +1516,7 @@ function Productos({ productos, categorias }) {
         </table>
       </Tarjeta>
 
-      <ModalProducto open={!!modal} onClose={() => setModal(null)} producto={modal?.id ? modal : null} categorias={categorias.datos} />
+      <ModalProducto open={!!modal} onClose={() => setModal(null)} producto={modal?.id ? modal : null} categorias={categorias.datos} productos={productos.datos} />
     </div>
   );
 }
@@ -1937,7 +1950,32 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
   const [ajustes, setAjustes] = useState({}); // { [productoId]: { precioPVP, dtoTipo, dtoValor } }
   const [dtoTicket, setDtoTicket] = useState({ tipo: "porcentaje", valor: "" });
 
-  const disponibles = productos.datos.filter((p) => p.activo !== false && p.nombre.toLowerCase().includes(busqueda.toLowerCase()));
+  const disponibles = productos.datos.filter((p) => p.activo !== false && ((p.nombre || "").toLowerCase().includes(busqueda.trim().toLowerCase()) || (normCodigo(busqueda) && normCodigo(p.codigoBarras).includes(normCodigo(busqueda)))));
+  const [avisoScan, setAvisoScan] = useState(null); // { ok, texto }
+  useEffect(() => { if (!avisoScan) return; const t = setTimeout(() => setAvisoScan(null), 3000); return () => clearTimeout(t); }, [avisoScan]);
+  // Lectura con pistola: busca el código exacto y lo añade al ticket.
+  function leerCodigo(codigo) {
+    const p = productoPorCodigo(productos.datos, codigo);
+    if (!p) { setAvisoScan({ ok: false, texto: `Código ${normCodigo(codigo)} no encontrado. Asígnalo al producto en «Productos».` }); return false; }
+    if (p.activo === false) { setAvisoScan({ ok: false, texto: `«${p.nombre}» está desactivado.` }); return false; }
+    if (ultimaVenta) nuevaVenta(); // escanear tras cobrar empieza la venta siguiente
+    añadir(p); setAvisoScan({ ok: true, texto: `Añadido: ${p.nombre}` }); return true;
+  }
+  // La pistola escribe muy rápido y termina con Enter: se captura aunque el cursor no esté en el buscador.
+  useEffect(() => {
+    let buf = "", ultimo = 0;
+    const onKey = (e) => {
+      const t = e.target, tag = (t?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || t?.isContentEditable || e.ctrlKey || e.altKey || e.metaKey) return;
+      const ahora = Date.now();
+      if (ahora - ultimo > 80) buf = "";
+      ultimo = ahora;
+      if (e.key === "Enter") { if (buf.length >= 4) { e.preventDefault(); leerCodigo(buf); } buf = ""; return; }
+      if (e.key.length === 1) buf += e.key;
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   function añadir(p) {
     setCarrito((c) => {
@@ -2081,7 +2119,16 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
       </Modal>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div className="lg:col-span-2">
-          <input id="tpv-buscar" placeholder="Buscar producto…" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} className={cx(inputCls, "mb-4")} />
+          <input id="tpv-buscar" autoFocus placeholder="Buscar producto o escanear código de barras…" value={busqueda} onChange={(e) => setBusqueda(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || !busqueda.trim()) return;
+              e.preventDefault();
+              if (productoPorCodigo(productos.datos, busqueda)) { leerCodigo(busqueda); setBusqueda(""); }
+              else if (disponibles.length === 1) { añadir(disponibles[0]); setAvisoScan({ ok: true, texto: `Añadido: ${disponibles[0].nombre}` }); setBusqueda(""); }
+              else if (/^\d{6,}$/.test(busqueda.trim())) { leerCodigo(busqueda); setBusqueda(""); }
+            }}
+            className={cx(inputCls, avisoScan ? "mb-2" : "mb-4")} />
+          {avisoScan && <p className={cx("mb-3 rounded-lg px-3 py-2 text-sm font-medium", avisoScan.ok ? "bg-[#E8F5EE] text-[#1F7A4D]" : "bg-[#FDECEA] text-[#B3261E]")}>{avisoScan.texto}</p>}
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
             {disponibles.map((p) => (
               <Tarjeta key={p.id} className="p-4 cursor-pointer group" onClick={() => añadir(p)}>
