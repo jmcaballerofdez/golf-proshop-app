@@ -1544,20 +1544,23 @@ function htmlTicket(v, f) {
   const lineas = (v.items || []).map((it) => `<tr><td>${it.cantidad}</td><td>${escH(it.nombre)}${(Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0) > 0.004 ? `<br><small>Dto. -${eurH((Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0))}</small>` : ""}</td><td class="n">${eurH(it.subtotal)}</td></tr>`).join("");
   const iva = desgloseIVA(v).map(([t, x]) => `<tr><td>IVA ${t}%</td><td class="n">${eurH(x.base)}</td><td class="n">${eurH(x.cuota)}</td></tr>`).join("");
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ticket ${escH(v.numeroTicket)}</title><style>
-  @page{margin:0}body{font-family:"Courier New",monospace;font-size:12px;color:#111;width:72mm;margin:0 auto;padding:4mm 2mm}
-  .c{text-align:center}.n{text-align:right;white-space:nowrap}h1{font-family:Arial,sans-serif;font-size:16px;margin:4px 0 2px;letter-spacing:1px}
-  .sub{font-size:10px;letter-spacing:2px;text-transform:uppercase}hr{border:0;border-top:1px dashed #333;margin:8px 0}table{width:100%;border-collapse:collapse}td{padding:2px 6px 2px 0;vertical-align:top}td:last-child{padding-right:0}
-  .tot{font-size:16px;font-weight:bold}.btn{position:fixed;top:8px;right:8px;font-family:Arial;padding:8px 12px;background:#2563EB;color:#fff;border:0;border-radius:6px}@media print{.btn{display:none}}</style></head><body>
+  /* Impresora térmica (TM-88): solo negro puro, letra sin serifa y algo gruesa; los grises y trazos finos salen borrosos. */
+  @page{margin:0}*{color:#000!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body{font-family:Arial,Helvetica,sans-serif;font-size:13px;font-weight:600;line-height:1.3;width:68mm;margin:0 auto;padding:3mm 1mm;-webkit-font-smoothing:none}
+  b,.tot{font-weight:800}small{font-size:12px}
+  .c{text-align:center}.n{text-align:right;white-space:nowrap}h1{font-size:18px;font-weight:800;margin:2px 0}
+  .sub{font-size:12px;text-transform:uppercase}hr{border:0;border-top:2px solid #000;margin:7px 0}table{width:100%;border-collapse:collapse}td{padding:2px 6px 2px 0;vertical-align:top}td:last-child{padding-right:0}
+  .tot{font-size:16px;font-weight:bold}.btn{position:fixed;top:8px;right:8px;font-family:Arial;padding:8px 12px;background:#2563EB;color:#fff!important;border:0;border-radius:6px}@media print{.btn{display:none}}</style></head><body>
   <button class="btn" onclick="print()">Imprimir / PDF</button>
-  <div class="c"><h1>${escH(f.nombreComercial)}</h1><div class="sub">Proshop · Golf Ciudad Real</div><div style="margin-top:6px;font-size:11px">${emisorHTML(f)}</div></div><hr>
+  <div class="c"><h1>${escH(f.nombreComercial)}</h1><div class="sub">Proshop · Golf Ciudad Real</div><div style="margin-top:6px;font-size:12px">${emisorHTML(f)}</div></div><hr>
   <div class="c"><b>${esDevolucion(v) ? "FACTURA SIMPLIFICADA RECTIFICATIVA<br>(DEVOLUCIÓN)" : "FACTURA SIMPLIFICADA"}</b><br>Nº ${escH(v.numeroTicket)}<br>${d.toLocaleDateString("es-ES")} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}${esDevolucion(v) && v.devolucionDe ? `<br>Rectifica al nº ${escH(v.devolucionDe.numeroTicket)}${v.devolucionDe.factura ? " (factura " + escH(v.devolucionDe.factura) + ")" : ""}` : ""}${esDevolucion(v) && v.motivoDevolucion ? `<br>Motivo: ${escH(v.motivoDevolucion)}` : ""}</div><hr>
   <table><tr><td><b>Ud</b></td><td><b>Artículo</b></td><td class="n"><b>Importe</b></td></tr>${lineas}</table><hr>
-  ${ahorroTicket(v) > 0.004 ? `<table><tr><td>Descuentos aplicados</td><td class="n">-${eurH(ahorroTicket(v))}</td></tr></table>` : ""}<table><tr class="tot"><td>TOTAL</td><td class="n">${eurH(v.total)}</td></tr></table><div style="font-size:10px">IVA incluido</div><hr>
+  ${ahorroTicket(v) > 0.004 ? `<table><tr><td>Descuentos aplicados</td><td class="n">-${eurH(ahorroTicket(v))}</td></tr></table>` : ""}<table><tr class="tot"><td>TOTAL</td><td class="n">${eurH(v.total)}</td></tr></table><div style="font-size:12px">IVA incluido</div><hr>
   <table><tr><td><b>Tipo</b></td><td class="n"><b>Base</b></td><td class="n"><b>Cuota</b></td></tr>${iva}</table><hr>
   <div>${esDevolucion(v) ? "Devuelto en" : "Forma de pago"}: ${escH(v.metodoPago)}</div><div>Le atendió: ${escH(v.empleadoNombre || "—")}</div>
   ${v.devoluciones?.length ? `<hr><div class="c">Con devolución: ${v.devoluciones.map((x) => escH(x.numeroTicket)).join(", ")}</div>` : ""}
   ${v.factura ? `<hr><div class="c"><b>Sustituida por la factura ${escH(v.factura.numero)}</b></div>` : ""}
-  <hr><div class="c" style="font-size:11px">${escH(f.pie)}${f.web ? "<br>" + escH(f.web) : ""}</div></body></html>`;
+  <hr><div class="c" style="font-size:12px">${escH(f.pie)}${f.web ? "<br>" + escH(f.web) : ""}</div></body></html>`;
 }
 function htmlFactura(v, f) {
   const fa = v.factura, c = fa.cliente || {}, d = fechaVenta(v);
