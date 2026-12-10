@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import JsBarcode from "jsbarcode";
 import { initializeApp, deleteApp } from "firebase/app";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
 import {
@@ -1392,6 +1393,26 @@ function productoPorCodigo(productos, codigo) {
   return c ? (productos || []).find((p) => normCodigo(p.codigoBarras) === c) || null : null;
 }
 
+// Dibuja el código como código de barras: EAN-13 / EAN-8 / UPC si lo es, y si no Code 128.
+function formatoCodigo(c) {
+  if (/^\d{13}$/.test(c)) return "EAN13";
+  if (/^\d{8}$/.test(c)) return "EAN8";
+  if (/^\d{12}$/.test(c)) return "UPC";
+  return "CODE128";
+}
+function CodigoBarras({ codigo, alto = 28, className = "" }) {
+  const ref = useRef(null);
+  const c = normCodigo(codigo);
+  useEffect(() => {
+    if (!ref.current || !c) return;
+    const opts = { height: alto, width: 1.4, margin: 0, fontSize: 11, textMargin: 1, displayValue: true, background: "transparent" };
+    try { JsBarcode(ref.current, c, { ...opts, format: formatoCodigo(c) }); }
+    catch { try { JsBarcode(ref.current, c, { ...opts, format: "CODE128" }); } catch { /* código no dibujable */ } }
+  }, [c, alto]);
+  if (!c) return null;
+  return <svg ref={ref} className={cx("block max-w-full h-auto", className)} />;
+}
+
 function ModalProducto({ open, onClose, producto, categorias, productos = [] }) {
   const vacio = { nombre: "", categoria: categorias[0]?.nombre || "", precioVentaSinIVA: "", porcentajeIVA: IVA_DEFECTO, codigoBarras: "", stockActual: 0, stockMinimo: 3, unidad: "ud", proveedor: "", activo: true, web: WEB_VACIO };
   const [form, setForm] = useState(vacio);
@@ -1435,6 +1456,7 @@ function ModalProducto({ open, onClose, producto, categorias, productos = [] }) 
         </Field>
         <Field label="Código de barras (pon el cursor aquí y pásalo por la pistola)">
           <input className={cx(inputCls, duplicado && "border-[#E2685C]")} placeholder="Escanea o escribe el código" value={form.codigoBarras} onChange={(e) => setForm({ ...form, codigoBarras: e.target.value })} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} />
+          {form.codigoBarras && !duplicado && <CodigoBarras codigo={form.codigoBarras} alto={36} className="mt-2" />}
           {duplicado && <p className="text-xs text-[#E2685C] mt-1">Este código ya lo tiene «{duplicado.nombre}». Cada código solo puede estar en un producto.</p>}
         </Field>
         <Field label="Proveedor (opcional)">
@@ -1495,7 +1517,7 @@ function Productos({ productos, categorias }) {
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-3">
                       <Avatar nombre={p.nombre} />
-                      <span><span className="block text-[#111827] font-medium">{p.nombre}</span>{p.codigoBarras ? <span className="block text-[11px] text-[#4B5563] font-mono">{p.codigoBarras}</span> : <span className="block text-[11px] text-[#9CA3AF]">Sin código de barras</span>}</span>
+                      <span><span className="block text-[#111827] font-medium">{p.nombre}</span>{p.codigoBarras ? <CodigoBarras codigo={p.codigoBarras} alto={20} className="mt-1" /> : <span className="block text-[11px] text-[#9CA3AF]">Sin código de barras</span>}</span>
                       {p.web?.publicar && <Badge tone={p.web?.fotos?.length ? "verde" : "dorado"}>{p.web?.fotos?.length ? "Web" : "Web · sin foto"}</Badge>}
                     </div>
                   </td>
@@ -2140,7 +2162,7 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
                 </div>
                 <p className="text-[11px] font-medium text-[#111827] line-clamp-2 leading-snug">{p.nombre}</p>
                 <p className="text-[10px] text-[#4B5563] truncate">{p.categoria}</p>
-                <p className="text-[10px] font-mono text-[#4B5563] truncate mb-1" title={p.codigoBarras || ""}>{p.codigoBarras ? p.codigoBarras : <span className="font-sans text-[#9CA3AF]">Sin código</span>}</p>
+                {p.codigoBarras ? <CodigoBarras codigo={p.codigoBarras} alto={22} className="my-1" /> : <p className="text-[10px] text-[#9CA3AF] mb-1">Sin código</p>}
                 {(() => {
                   const pr = precioDe(p);
                   if (!pr.campana) return <p className="text-sm font-bold" style={{ color: PRIMARY }}>{euros(pr.precioConIVA)}</p>;
