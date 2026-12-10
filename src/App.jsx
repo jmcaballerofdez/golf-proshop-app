@@ -1544,9 +1544,9 @@ function htmlTicket(v, f) {
   const lineas = (v.items || []).map((it) => `<tr><td>${it.cantidad}</td><td>${escH(it.nombre)}${(Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0) > 0.004 ? `<br><small>Dto. -${eurH((Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0))}</small>` : ""}</td><td class="n">${eurH(it.subtotal)}</td></tr>`).join("");
   const iva = desgloseIVA(v).map(([t, x]) => `<tr><td>IVA ${t}%</td><td class="n">${eurH(x.base)}</td><td class="n">${eurH(x.cuota)}</td></tr>`).join("");
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ticket ${escH(v.numeroTicket)}</title><style>
-  @page{size:80mm auto;margin:3mm}body{font-family:"Courier New",monospace;font-size:12px;color:#111;width:74mm;margin:0 auto;padding:6px}
+  @page{margin:0}body{font-family:"Courier New",monospace;font-size:12px;color:#111;width:72mm;margin:0 auto;padding:4mm 2mm}
   .c{text-align:center}.n{text-align:right;white-space:nowrap}h1{font-family:Arial,sans-serif;font-size:16px;margin:4px 0 2px;letter-spacing:1px}
-  .sub{font-size:10px;letter-spacing:2px;text-transform:uppercase}hr{border:0;border-top:1px dashed #333;margin:8px 0}table{width:100%;border-collapse:collapse}td{padding:2px 0;vertical-align:top}
+  .sub{font-size:10px;letter-spacing:2px;text-transform:uppercase}hr{border:0;border-top:1px dashed #333;margin:8px 0}table{width:100%;border-collapse:collapse}td{padding:2px 6px 2px 0;vertical-align:top}td:last-child{padding-right:0}
   .tot{font-size:16px;font-weight:bold}.btn{position:fixed;top:8px;right:8px;font-family:Arial;padding:8px 12px;background:#2563EB;color:#fff;border:0;border-radius:6px}@media print{.btn{display:none}}</style></head><body>
   <button class="btn" onclick="print()">Imprimir / PDF</button>
   <div class="c"><h1>${escH(f.nombreComercial)}</h1><div class="sub">Proshop · Golf Ciudad Real</div><div style="margin-top:6px;font-size:11px">${emisorHTML(f)}</div></div><hr>
