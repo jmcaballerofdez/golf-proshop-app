@@ -10,6 +10,7 @@ import {
   sendPasswordResetEmail, createUserWithEmailAndPassword,
 } from "firebase/auth";
 import { TIPOS_DESCUENTO, ALCANCES, alcanceDe, productosDe, estadoCampana, aplicaAProducto, aplicarDescuento, pvpConIVA, precioVigente, validarCampana, textoDescuento } from "./campanas.js";
+import { getFunctions, httpsCallable } from "firebase/functions";
 import { getStorage, ref as refStorage, uploadBytes, getDownloadURL } from "firebase/storage";
 import { BookOpen,
   Calendar, LayoutDashboard, Clock, Package, ShoppingCart, Tag, Users,
@@ -17,7 +18,7 @@ import { BookOpen,
   Minus, Trash, Receipt, AlertTriangle,
   GraduationCap, Wrench, Wallet, Home, Banknote, Lock, Unlock,
   Mail, UserPlus, Shield, Loader2, Settings2, AlertOctagon, ClipboardCheck,
-  Globe, ImagePlus, Star, Contact, Upload, Download, Search, RotateCcw, Printer,
+  Globe, ImagePlus, Star, Contact, Upload, Download, Search, RotateCcw, Printer, MessageCircle,
 } from "lucide-react";
 
 // ─── Firebase Config ───────────────────────────────────────────────
@@ -1613,27 +1614,78 @@ function imprimirTicketDirecto(venta, fiscal) {
 }
 
 // Botonera de documentos de una venta (ticket, enviar, convertir a factura)
-function AccionesDocumento({ venta, fiscal, emailCliente }) {
+// Envío del ticket por email: lo manda el servidor (función enviarTicketProshop,
+// repo golf-functions) desde no-responder@golfb.es, sin abrir ningún programa.
+const enviarTicketEmailServidor = (ventaId, email) => httpsCallable(getFunctions(app), "enviarTicketProshop")({ ventaId, email });
+// Teléfono → formato internacional para WhatsApp (España por defecto).
+function telefonoWhatsApp(t) {
+  let d = String(t || "").replace(/[^\d+]/g, "");
+  if (d.startsWith("+")) d = d.slice(1); else if (d.startsWith("00")) d = d.slice(2);
+  if (/^[6789]\d{8}$/.test(d)) d = "34" + d;
+  return /^\d{10,15}$/.test(d) ? d : "";
+}
+
+// Botonera de documentos de una venta (imprimir, ver, email, WhatsApp, factura)
+function AccionesDocumento({ venta, fiscal, emailCliente, telefonoCliente }) {
   const [modalFac, setModalFac] = useState(false);
+  const [envio, setEnvio] = useState(null); // null | "email" | "whatsapp"
+  const [destino, setDestino] = useState("");
+  const [estado, setEstado] = useState({ cargando: false, msg: "", ok: false });
+  useEffect(() => { setEnvio(null); setEstado({ cargando: false, msg: "", ok: false }); }, [venta?.id]);
   if (!venta) return null;
-  const enviar = async () => {
-    const txt = textoTicket(venta, fiscal);
-    // En el ordenador, directo al programa de correo; el menú «Compartir» solo en móvil/tablet.
-    if (navigator.share && window.matchMedia?.("(pointer: coarse)").matches) { try { await navigator.share({ title: "Ticket " + venta.numeroTicket, text: txt }); return; } catch { /* cancelado */ } }
-    window.location.href = "mailto:?subject=" + encodeURIComponent("Ticket " + venta.numeroTicket + " · " + fiscal.nombreComercial) + "&body=" + encodeURIComponent(txt);
+  const abrir = (modo) => {
+    setEnvio(envio === modo ? null : modo);
+    setDestino(modo === "email" ? (emailCliente || "") : (telefonoCliente || ""));
+    setEstado({ cargando: false, msg: "", ok: false });
   };
-  const enviarEmailCliente = () => {
-    window.location.href = "mailto:" + encodeURIComponent(emailCliente) + "?subject=" + encodeURIComponent("Ticket " + venta.numeroTicket + " · " + fiscal.nombreComercial) + "&body=" + encodeURIComponent(textoTicket(venta, fiscal));
-  };
+  async function enviarEmail() {
+    const email = destino.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setEstado({ cargando: false, msg: "Escribe un email válido.", ok: false }); return; }
+    if (!venta.id) { setEstado({ cargando: false, msg: "No se encuentra la venta.", ok: false }); return; }
+    setEstado({ cargando: true, msg: "", ok: false });
+    try {
+      await enviarTicketEmailServidor(venta.id, email);
+      setEstado({ cargando: false, msg: `✅ Ticket enviado a ${email}`, ok: true });
+    } catch (e) {
+      console.error("enviar ticket:", e);
+      setEstado({ cargando: false, msg: "No se pudo enviar el email. Revisa la dirección o inténtalo de nuevo.", ok: false });
+    }
+  }
+  function enviarWhatsApp() {
+    const tel = telefonoWhatsApp(destino);
+    if (!tel) { setEstado({ cargando: false, msg: "Escribe un móvil válido (9 cifras, o con prefijo si es extranjero).", ok: false }); return; }
+    window.open("https://api.whatsapp.com/send?phone=" + tel + "&text=" + encodeURIComponent(textoTicket(venta, fiscal)), "_blank");
+    setEstado({ cargando: false, msg: "Se ha abierto WhatsApp con el ticket: pulsa Enviar allí.", ok: true });
+  }
+  const anterioresEmail = (venta.emailsEnviados || []).map((x) => x.email);
   return (
-    <div className="flex flex-wrap gap-2 mt-4">
-      <BotonPrimario onClick={() => imprimirTicketDirecto(venta, fiscal)} icon={Printer}>Imprimir ticket</BotonPrimario>
-      <BotonSecundario onClick={() => abrirDocumento(htmlTicket(venta, fiscal))} icon={Receipt}>Ver ticket</BotonSecundario>
-      <BotonSecundario onClick={enviar} icon={Mail}>Enviar</BotonSecundario>
-      {emailCliente && <BotonSecundario onClick={enviarEmailCliente} icon={Mail}>Enviar ticket por email</BotonSecundario>}
-      {esDevolucion(venta) ? null : venta.factura
-        ? <BotonPrimario onClick={() => abrirDocumento(htmlFactura(venta, fiscal))} icon={Receipt}>Factura {venta.factura.numero}</BotonPrimario>
-        : <BotonPrimario onClick={() => setModalFac(true)} icon={Receipt}>Convertir en factura</BotonPrimario>}
+    <div className="mt-4">
+      <div className="flex flex-wrap gap-2">
+        <BotonPrimario onClick={() => imprimirTicketDirecto(venta, fiscal)} icon={Printer}>Imprimir ticket</BotonPrimario>
+        <BotonSecundario onClick={() => abrirDocumento(htmlTicket(venta, fiscal))} icon={Receipt}>Ver ticket</BotonSecundario>
+        <BotonSecundario onClick={() => abrir("email")} icon={Mail}>Enviar por email</BotonSecundario>
+        <BotonSecundario onClick={() => abrir("whatsapp")} icon={MessageCircle}>Enviar por WhatsApp</BotonSecundario>
+        {esDevolucion(venta) ? null : venta.factura
+          ? <BotonPrimario onClick={() => abrirDocumento(htmlFactura(venta, fiscal))} icon={Receipt}>Factura {venta.factura.numero}</BotonPrimario>
+          : <BotonPrimario onClick={() => setModalFac(true)} icon={Receipt}>Convertir en factura</BotonPrimario>}
+      </div>
+      {envio && (
+        <div className="mt-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4">
+          <p className="text-[13px] font-medium text-[#111827] mb-2">{envio === "email" ? "Email del cliente" : "Móvil del cliente (WhatsApp)"}</p>
+          <div className="flex gap-2">
+            <input autoFocus className={inputCls} type={envio === "email" ? "email" : "tel"} inputMode={envio === "email" ? "email" : "tel"}
+              placeholder={envio === "email" ? "cliente@correo.com" : "600 123 456"} value={destino}
+              onChange={(e) => { setDestino(e.target.value); setEstado({ cargando: false, msg: "", ok: false }); }}
+              onKeyDown={(e) => { if (e.key === "Enter") (envio === "email" ? enviarEmail : enviarWhatsApp)(); }} />
+            <button onClick={envio === "email" ? enviarEmail : enviarWhatsApp} disabled={estado.cargando}
+              className="px-4 rounded-xl text-sm font-medium text-white whitespace-nowrap disabled:opacity-50" style={{ background: envio === "email" ? PRIMARY : "#16A34A" }}>
+              {estado.cargando ? "Enviando…" : "Enviar"}
+            </button>
+          </div>
+          {estado.msg && <p className={cx("text-xs mt-2", estado.ok ? "text-[#2E7D4F]" : "text-[#C64B3F]")}>{estado.msg}</p>}
+          {envio === "email" && !estado.msg && <p className="text-xs text-[#4B5563] mt-2">Se envía automáticamente desde no-responder@golfb.es.{anterioresEmail.length > 0 && ` Ya enviado a: ${[...new Set(anterioresEmail)].join(", ")}.`}</p>}
+        </div>
+      )}
       <ModalConvertirFactura open={modalFac} onClose={() => setModalFac(false)} venta={venta} fiscal={fiscal} />
     </div>
   );
@@ -1901,7 +1953,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
           {ultimaVenta.pendiente && <p className="mt-1"><Badge tone="ambar">Pendiente de pago</Badge></p>}
           {ultimaVenta.notas && <p className="text-[#4B5563] mt-1 whitespace-pre-line">Observaciones: <span className="text-[#111827]">{ultimaVenta.notas}</span></p>}
           {ultimaVenta.clienteNombre && <p className="text-[#4B5563] mt-1">Cliente: <b className="text-[#111827]">{ultimaVenta.clienteNombre}</b>{ultimaVenta.numeroSocio ? ` · Socio ${ultimaVenta.numeroSocio}` : ""}</p>}
-          <AccionesDocumento venta={ultimaVenta} fiscal={fiscal} emailCliente={clientes.datos.find((c) => c.id === ultimaVenta.clienteId)?.email} />
+          <AccionesDocumento venta={ultimaVenta} fiscal={fiscal} emailCliente={clientes.datos.find((c) => c.id === ultimaVenta.clienteId)?.email} telefonoCliente={clientes.datos.find((c) => c.id === ultimaVenta.clienteId)?.telefono} />
           <div className="mt-4 pt-4 border-t border-[#F0F1F3]"><BotonPrimario icon={Plus} onClick={nuevaVenta}>Nueva venta</BotonPrimario></div>
         </div>}
       </Modal>
@@ -2342,7 +2394,7 @@ function HistorialVentas({ ventas, userRole, clientes, empleados }) {
             {abierta.fueFiada && <p className="text-xs text-[#4B5563] mt-2">Se dejó pendiente y se cobró el {fechaCorta(abierta.pagadoEn)}.</p>}
             <NotasVenta venta={abierta} />
             {abierta.factura && <p className="text-xs text-[#2E7D4F] mt-3">Facturado a {abierta.factura.cliente?.nombre} ({abierta.factura.cliente?.nif}) · factura {abierta.factura.numero}</p>}
-            <AccionesDocumento venta={abierta} fiscal={fiscal} emailCliente={clientes.datos.find((c) => c.id === abierta.clienteId)?.email} />
+            <AccionesDocumento venta={abierta} fiscal={fiscal} emailCliente={clientes.datos.find((c) => c.id === abierta.clienteId)?.email} telefonoCliente={clientes.datos.find((c) => c.id === abierta.clienteId)?.telefono} />
             {puedeDevolver && ventaDevolvible(abierta) && (
               <button onClick={() => setModalDev(true)} className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#F3C5BF] text-sm font-medium text-[#C64B3F] hover:bg-[#FBE9E7] transition-colors">
                 <RotateCcw size={15} /> Devolver / anular venta
