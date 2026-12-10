@@ -1598,7 +1598,8 @@ function textoTicket(v, f) {
 function imprimirTicketDirecto(venta, fiscal) {
   const fr = document.createElement("iframe");
   fr.setAttribute("aria-hidden", "true");
-  fr.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
+  // Con tamaño real y fuera de la pantalla: con 0 px o oculto, Chrome puede imprimir en blanco o no imprimir.
+  fr.style.cssText = "position:fixed;left:-10000px;top:0;width:80mm;height:200mm;border:0";
   fr.onload = () => {
     try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { console.warn("imprimir ticket:", e); }
     setTimeout(() => fr.remove(), 60000);
