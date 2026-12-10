@@ -2266,7 +2266,7 @@ function VentasPendientes({ ventas }) {
 }
 
 // ════════════════════════════════════════════════════════════════════
-// BONOS REGALO — solo superadmin los crea y gestiona.
+// BONOS REGALO — los crea y gestiona todo el personal que opera la app.
 // Cada bono es nominativo (de un cliente), con nombre, importe, saldo y
 // caducidad opcional. Se usa como forma de pago en el TPV.
 // ════════════════════════════════════════════════════════════════════
@@ -2313,7 +2313,8 @@ function ModalNuevoBono({ open, onClose, clientes }) {
     </Modal>
   );
 }
-// Todo el equipo ve los bonos y su saldo; solo el superadmin los crea o desactiva.
+// Crear, ver y desactivar bonos: superadmin, responsable de recepción y recepcionistas.
+const ROLES_BONOS = ["superadmin", "responsable_recepcion", "recepcion", "proshop"];
 function BonosRegalo({ bonos, clientes, esSuper }) {
   const [nuevo, setNuevo] = useState(false);
   const [abiertoId, setAbiertoId] = useState(null);
@@ -4699,7 +4700,7 @@ export default function App() {
           {vista === "pendientes" && <VentasPendientes ventas={ventas} />}
           {vista === "clientes" && <Clientes clientes={clientes} ventas={ventas} userRole={userRole} />}
           {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb />}
-          {vista === "bonos" && <BonosRegalo bonos={bonos} clientes={clientes} esSuper={userRole === "superadmin"} />}
+          {vista === "bonos" && <BonosRegalo bonos={bonos} clientes={clientes} esSuper={ROLES_BONOS.includes(userRole)} />}
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
           {vista === "productos" && <Productos productos={productos} categorias={categorias} />}
           {vista === "ofertas" && <Ofertas ofertas={ofertas} productos={productos} categorias={categorias} />}
