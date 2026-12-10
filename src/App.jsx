@@ -13,6 +13,7 @@ import {
 } from "firebase/auth";
 import { TIPOS_DESCUENTO, ALCANCES, alcanceDe, productosDe, estadoCampana, aplicaAProducto, aplicarDescuento, pvpConIVA, precioVigente, validarCampana, textoDescuento } from "./campanas.js";
 import { getFunctions, httpsCallable } from "firebase/functions";
+import { PERIODOS, rangoPeriodo, calcularInforme, resumenVentas, aCSV, diaId } from "./informes.js";
 import { getStorage, ref as refStorage, uploadBytes, getDownloadURL } from "firebase/storage";
 import { BookOpen,
   Calendar, LayoutDashboard, Clock, Package, ShoppingCart, Tag, Users,
@@ -21,6 +22,7 @@ import { BookOpen,
   GraduationCap, Wrench, Wallet, Home, Banknote, Lock, Unlock,
   Mail, UserPlus, Shield, Loader2, Settings2, AlertOctagon, ClipboardCheck,
   Globe, ImagePlus, Star, ZoomIn, Contact, Upload, Download, Search, RotateCcw, Printer, MessageCircle, Gift,
+  BarChart3, Truck, PackagePlus, TrendingUp, TrendingDown,
 } from "lucide-react";
 
 // ─── Firebase Config ───────────────────────────────────────────────
@@ -632,7 +634,11 @@ const NAV_GROUPS = [
   { label: "Catálogo", items: [
     { id: "productos", label: "Productos", Icon: Package },
     { id: "ofertas", label: "Ofertas", Icon: Tag },
+    { id: "entradas", label: "Entradas de mercancía", Icon: Truck },
     { id: "inventario", label: "Inventario", Icon: ClipboardCheck },
+  ]},
+  { label: "Control", items: [
+    { id: "informes", label: "Informes", Icon: BarChart3, soloSuper: true },
   ]},
   { label: "Sistema", items: [
     { id: "equipo", label: "Equipo", Icon: Users },
@@ -1557,7 +1563,7 @@ function CodigoBarras({ codigo, alto = 28, className = "" }) {
 }
 
 function ModalProducto({ open, onClose, producto, categorias, productos = [] }) {
-  const vacio = { nombre: "", categoria: categorias[0]?.nombre || "", precioVentaSinIVA: "", porcentajeIVA: IVA_DEFECTO, codigoBarras: "", imagen: "", stockActual: 0, stockMinimo: 3, unidad: "ud", proveedor: "", activo: true, web: WEB_VACIO };
+  const vacio = { nombre: "", categoria: categorias[0]?.nombre || "", precioVentaSinIVA: "", porcentajeIVA: IVA_DEFECTO, codigoBarras: "", imagen: "", stockActual: 0, stockMinimo: 3, unidad: "ud", proveedor: "", precioCoste: "", activo: true, web: WEB_VACIO };
   const [form, setForm] = useState(vacio);
   const [idNuevo] = useState(() => doc(coleccionClub("proshop_productos")).id);
   const [guardando, setGuardando] = useState(false);
@@ -1572,7 +1578,7 @@ function ModalProducto({ open, onClose, producto, categorias, productos = [] }) 
     try {
       const pa = Number(form.web?.precioAnterior) || null;
       const web = { ...WEB_VACIO, ...(form.web || {}), precioAnterior: pa && pa > 0 ? pa : null };
-      const data = { ...form, codigoBarras: normCodigo(form.codigoBarras), web, precioVentaSinIVA: Number(form.precioVentaSinIVA) || 0, porcentajeIVA: Number(form.porcentajeIVA) || 0, stockActual: Number(form.stockActual) || 0, stockMinimo: Number(form.stockMinimo) || 0 };
+      const data = { ...form, codigoBarras: normCodigo(form.codigoBarras), web, precioVentaSinIVA: Number(form.precioVentaSinIVA) || 0, porcentajeIVA: Number(form.porcentajeIVA) || 0, precioCoste: Number(String(form.precioCoste ?? "").replace(",", ".")) || 0, stockActual: Number(form.stockActual) || 0, stockMinimo: Number(form.stockMinimo) || 0 };
       delete data.id;
       if (producto) await actualizarDoc("proshop_productos", producto.id, data);
       else await setDoc(docClub("proshop_productos", productoId), { ...data, creadoEn: serverTimestamp() });
@@ -1605,6 +1611,10 @@ function ModalProducto({ open, onClose, producto, categorias, productos = [] }) 
         </Field>
         <Field label="Proveedor (opcional)">
           <input className={inputCls} value={form.proveedor} onChange={(e) => setForm({ ...form, proveedor: e.target.value })} />
+        </Field>
+        <Field label="Precio de coste sin IVA (€) — para calcular márgenes">
+          <input type="text" inputMode="decimal" placeholder="Lo que te cuesta al proveedor" className={inputCls} value={form.precioCoste ?? ""} onChange={(e) => setForm({ ...form, precioCoste: e.target.value })} />
+          {(() => { const c = Number(String(form.precioCoste ?? "").replace(",", ".")) || 0, v = Number(form.precioVentaSinIVA) || 0; return c > 0 && v > 0 ? <p className={cx("text-xs mt-1", v - c < 0 ? "text-[#C64B3F]" : "text-[#4B5563]")}>Margen por unidad: <b>{euros(v - c)}</b> ({pctTxt(((v - c) / v) * 100)} sobre el precio sin IVA)</p> : null; })()}
         </Field>
         <Field label="Stock actual">
           <input type="number" className={inputCls} value={form.stockActual} onChange={(e) => setForm({ ...form, stockActual: e.target.value })} />
@@ -2243,6 +2253,7 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
         productoId: l.producto.id, nombre: l.producto.nombre, cantidad: l.cantidad,
         precioUnitarioSinIVA: l.baseImponible / l.cantidad, porcentajeIVA: l.producto.porcentajeIVA,
         baseImponible: l.baseImponible, cuotaIVA: l.cuotaIVA, subtotal: l.subtotal,
+        ...(Number(l.producto.precioCoste) > 0 ? { costeUnitario: Number(l.producto.precioCoste) } : {}),
         ...(l.precio.campana ? { precioOriginalSinIVA: l.precio.precioOriginalSinIVA, campanaId: l.precio.campana.id, campanaNombre: l.precio.campana.nombre || "Oferta", descuentoConIVA: l.precio.ahorroConIVA * l.cantidad } : {}),
         ...(l.ajustada ? {
           precioAntesAjusteSinIVA: l.pvpOriginal / (1 + l.iva / 100),
@@ -4891,6 +4902,463 @@ function RecuentoInventario({ inv, productos, esSuper, currentUser, onVolver }) 
   );
 }
 
+// ════════════════════════════════════════════════════════════════════
+// ENTRADAS DE MERCANCÍA (compras a proveedor)
+//  · Cada entrada suma stock a los productos y deja un movimiento de stock.
+//  · Guarda el coste de compra (sin IVA) y, si se marca, actualiza el
+//    precio de coste del producto (sirve para calcular márgenes).
+//  · Solo el superadmin puede anular una entrada (resta el stock que sumó).
+// ════════════════════════════════════════════════════════════════════
+const COL_ENTRADAS = "proshop_entradas";
+
+function ModalEntrada({ open, onClose, productos, empleados }) {
+  const [fecha, setFecha] = useState(fechaId());
+  const [proveedor, setProveedor] = useState("");
+  const [albaran, setAlbaran] = useState("");
+  const [notas, setNotas] = useState("");
+  const [empleadoId, setEmpleadoId] = useState("");
+  const [lineas, setLineas] = useState([]); // { productoId, nombre, cantidad, coste }
+  const [busca, setBusca] = useState("");
+  const [actualizarCoste, setActualizarCoste] = useState(true);
+  const [aviso, setAviso] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setFecha(fechaId()); setProveedor(""); setAlbaran(""); setNotas(""); setLineas([]); setBusca(""); setAviso(""); setGuardando(false); setActualizarCoste(true);
+    setEmpleadoId(empleados?.datos?.[0]?.id || "");
+  }, [open]);
+  if (!open) return null;
+  const lista = productos.datos;
+  const proveedores = [...new Set(lista.map((p) => (p.proveedor || "").trim()).filter(Boolean))].sort();
+  const t = normTxt(busca);
+  const sugerencias = t ? lista.filter((p) => normTxt(p.nombre).includes(t) || normCodigo(p.codigoBarras).includes(normCodigo(busca))).slice(0, 8) : [];
+  function añadir(p) {
+    setLineas((ls) => {
+      const i = ls.findIndex((l) => l.productoId === p.id);
+      if (i >= 0) return ls.map((l, j) => (j === i ? { ...l, cantidad: (Number(l.cantidad) || 0) + 1 } : l));
+      return [...ls, { productoId: p.id, nombre: p.nombre, cantidad: 1, coste: p.precioCoste ? String(p.precioCoste) : "" }];
+    });
+    if (!proveedor && p.proveedor) setProveedor(p.proveedor);
+    setBusca("");
+    setAviso(`Añadido: ${p.nombre}`);
+  }
+  const cambiar = (i, c) => setLineas((ls) => ls.map((l, j) => (j === i ? { ...l, ...c } : l)));
+  const aNum = (x) => parseFloat(String(x ?? "").replace(",", ".")) || 0;
+  const unidades = lineas.reduce((s, l) => s + Math.max(0, Math.floor(aNum(l.cantidad))), 0);
+  const totalCoste = r2(lineas.reduce((s, l) => s + Math.max(0, Math.floor(aNum(l.cantidad))) * aNum(l.coste), 0));
+
+  async function guardar() {
+    const validas = lineas.map((l) => ({ ...l, cantidad: Math.max(0, Math.floor(aNum(l.cantidad))), coste: r2(aNum(l.coste)) })).filter((l) => l.cantidad > 0);
+    if (!validas.length) { alert("Añade al menos un producto con cantidad."); return; }
+    if (!proveedor.trim()) { alert("Indica el proveedor."); return; }
+    setGuardando(true);
+    try {
+      const empleado = empleados?.datos?.find((e) => e.id === empleadoId);
+      const ref = await crearDoc(COL_ENTRADAS, {
+        fecha, proveedor: proveedor.trim(), albaran: albaran.trim(), notas: notas.trim(),
+        empleadoId: empleadoId || "", empleadoNombre: empleado?.nombre || "—",
+        lineas: validas.map((l) => ({ productoId: l.productoId, nombre: l.nombre, cantidad: l.cantidad, costeUnitario: l.coste })),
+        unidades: validas.reduce((s, l) => s + l.cantidad, 0), totalCoste: r2(validas.reduce((s, l) => s + l.cantidad * l.coste, 0)),
+      });
+      for (const l of validas) {
+        await actualizarDoc("proshop_productos", l.productoId, { stockActual: increment(l.cantidad), ...(actualizarCoste && l.coste > 0 ? { precioCoste: l.coste } : {}) });
+        await crearDoc("proshop_movimientosStock", { productoId: l.productoId, tipo: "entrada", cantidad: l.cantidad, costeUnitario: l.coste, motivo: `Entrada ${proveedor.trim()}${albaran.trim() ? " · albarán " + albaran.trim() : ""}`, entradaId: ref.id, empleadoId: empleadoId || "" });
+      }
+      onClose();
+    } catch (e) { alert("No se pudo guardar la entrada: " + (e?.message || e)); setGuardando(false); }
+  }
+
+  const inputPeq = "w-full border border-[#E5E7EB] rounded-lg px-2 py-1.5 text-sm text-right bg-white";
+  return (
+    <Modal wide open={open} onClose={onClose} title="Nueva entrada de mercancía">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4">
+        <Field label="Fecha de llegada"><input type="date" className={inputCls} value={fecha} onChange={(e) => setFecha(e.target.value)} /></Field>
+        <Field label="Proveedor *">
+          <input list="lista-proveedores" className={inputCls} value={proveedor} onChange={(e) => setProveedor(e.target.value)} placeholder="Ej.: Titleist" />
+          <datalist id="lista-proveedores">{proveedores.map((p) => <option key={p} value={p} />)}</datalist>
+        </Field>
+        <Field label="Nº albarán o factura"><input className={inputCls} value={albaran} onChange={(e) => setAlbaran(e.target.value)} /></Field>
+      </div>
+      <Field label="Añadir productos (escribe el nombre o pasa la pistola)">
+        <input className={inputCls} value={busca} placeholder="Buscar producto o escanear código…"
+          onChange={(e) => { setBusca(e.target.value); setAviso(""); }}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || !busca.trim()) return;
+            e.preventDefault();
+            const p = productoPorCodigo(lista, busca) || (sugerencias.length === 1 ? sugerencias[0] : null);
+            if (p) añadir(p); else setAviso(`No hay ningún producto con «${busca.trim()}». Créalo primero en Productos.`);
+          }} />
+        {sugerencias.length > 0 && (
+          <div className="mt-1.5 rounded-xl border border-[#E5E7EB] divide-y divide-[#F0F1F3] max-h-48 overflow-y-auto">
+            {sugerencias.map((p) => (
+              <button key={p.id} onClick={() => añadir(p)} className="w-full text-left px-3 py-2 text-sm hover:bg-[#F3F4F6] flex justify-between gap-2">
+                <span className="truncate">{p.nombre}</span><span className="text-xs text-[#4B5563] flex-shrink-0">stock {p.stockActual ?? 0}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {aviso && <p className="text-xs mt-1.5 text-[#4B5563]">{aviso}</p>}
+      </Field>
+      {lineas.length > 0 && (
+        <div className="mb-4 rounded-xl border border-[#E5E7EB] overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-[#F9FAFB] text-xs text-[#4B5563]"><tr><th className="text-left px-3 py-2">Producto</th><th className="px-2 py-2 w-20">Uds.</th><th className="px-2 py-2 w-28">Coste/ud sin IVA</th><th className="px-2 py-2 w-24 text-right">Importe</th><th className="w-8" /></tr></thead>
+            <tbody>
+              {lineas.map((l, i) => (
+                <tr key={l.productoId} className="border-t border-[#F0F1F3]">
+                  <td className="px-3 py-2">{l.nombre}</td>
+                  <td className="px-2 py-1.5"><input type="number" min="1" step="1" inputMode="numeric" className={inputPeq} value={l.cantidad} onChange={(e) => cambiar(i, { cantidad: e.target.value })} /></td>
+                  <td className="px-2 py-1.5"><input type="text" inputMode="decimal" placeholder="0,00" className={inputPeq} value={l.coste} onChange={(e) => cambiar(i, { coste: e.target.value })} /></td>
+                  <td className="px-2 py-2 text-right">{euros((Math.floor(aNum(l.cantidad)) || 0) * aNum(l.coste))}</td>
+                  <td><button onClick={() => setLineas((ls) => ls.filter((_, j) => j !== i))} className="p-1 text-[#4B5563] hover:text-[#E2685C]"><X size={14} /></button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <label className="flex items-center gap-2 text-sm text-[#111827] mb-4">
+        <input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={actualizarCoste} onChange={(e) => setActualizarCoste(e.target.checked)} />
+        Guardar este coste como precio de coste de cada producto (para calcular márgenes)
+      </label>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
+        {empleados?.datos?.length > 0 && (
+          <Field label="Recibido por">
+            <select className={inputCls} value={empleadoId} onChange={(e) => setEmpleadoId(e.target.value)}>
+              {empleados.datos.map((e) => <option key={e.id} value={e.id}>{e.nombre}</option>)}
+            </select>
+          </Field>
+        )}
+        <Field label="Notas (opcional)"><input className={inputCls} value={notas} onChange={(e) => setNotas(e.target.value)} placeholder="Ej.: falta 1 caja, viene el resto la semana que viene" /></Field>
+      </div>
+      <div className="flex items-center justify-between bg-[#F0F1F3] rounded-xl px-4 py-3 mb-5 text-sm">
+        <span className="text-[#4B5563]">{unidades} unidades</span>
+        <span className="font-semibold text-[#111827]">Total coste (sin IVA): {euros(totalCoste)}</span>
+      </div>
+      <BotonPrimario icon={PackagePlus} onClick={guardar} disabled={guardando || !lineas.length}>{guardando ? "Guardando…" : "Guardar entrada y sumar stock"}</BotonPrimario>
+    </Modal>
+  );
+}
+
+function EntradasMercancia({ entradas, productos, empleados, esSuper }) {
+  const [modal, setModal] = useState(false);
+  const [abierta, setAbierta] = useState(null);
+  const [filtro, setFiltro] = useState("");
+  const t = normTxt(filtro);
+  const lista = entradas.datos.filter((e) => !t || normTxt(e.proveedor).includes(t) || normTxt(e.albaran).includes(t) || (e.lineas || []).some((l) => normTxt(l.nombre).includes(t)));
+  const mes = fechaId().slice(0, 7);
+  const delMes = entradas.datos.filter((e) => !e.anulada && (e.fecha || "").startsWith(mes));
+  async function anular(e) {
+    if (!confirm(`¿Anular la entrada de ${e.proveedor} del ${fechaInv(e.fecha)}?\n\nSe restará del stock lo que sumó (${e.unidades} uds.).`)) return;
+    try {
+      for (const l of e.lineas || []) {
+        await actualizarDoc("proshop_productos", l.productoId, { stockActual: increment(-(Number(l.cantidad) || 0)) });
+        await crearDoc("proshop_movimientosStock", { productoId: l.productoId, tipo: "entrada_anulada", cantidad: -(Number(l.cantidad) || 0), motivo: `Anulada entrada ${e.proveedor}${e.albaran ? " · albarán " + e.albaran : ""}`, entradaId: e.id });
+      }
+      await actualizarDoc(COL_ENTRADAS, e.id, { anulada: true, anuladaEn: serverTimestamp() });
+      setAbierta(null);
+    } catch (err) { alert("No se pudo anular: " + (err?.message || err)); }
+  }
+  return (
+    <div>
+      <Cabecera titulo="Entradas de mercancía" subtitulo="Lo que llega de los proveedores: suma stock y guarda el coste de compra.">
+        <BotonPrimario icon={PackagePlus} onClick={() => setModal(true)}>Nueva entrada</BotonPrimario>
+      </Cabecera>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+        <TarjetaStat titulo="Entradas este mes" valor={delMes.length} Icon={Truck} />
+        <TarjetaStat titulo="Unidades recibidas este mes" valor={delMes.reduce((s, e) => s + (Number(e.unidades) || 0), 0)} Icon={Package} />
+        <TarjetaStat titulo="Compras este mes (sin IVA)" valor={euros(delMes.reduce((s, e) => s + (Number(e.totalCoste) || 0), 0))} Icon={Wallet} />
+      </div>
+      <input className={cx(inputCls, "mb-4")} placeholder="Buscar por proveedor, albarán o producto…" value={filtro} onChange={(e) => setFiltro(e.target.value)} />
+      <Tarjeta className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-xs text-[#4B5563] border-b border-[#E5E7EB]"><tr>
+            <th className="text-left px-4 py-3">Fecha</th><th className="text-left px-4 py-3">Proveedor</th><th className="text-left px-4 py-3">Albarán</th>
+            <th className="text-right px-4 py-3">Uds.</th><th className="text-right px-4 py-3">Coste</th><th className="text-left px-4 py-3">Recibió</th>
+          </tr></thead>
+          <tbody>
+            {lista.map((e) => (
+              <tr key={e.id} onClick={() => setAbierta(e)} className={cx("border-b border-[#F0F1F3] last:border-0 cursor-pointer hover:bg-[#F9FAFB]", e.anulada && "opacity-50 line-through")}>
+                <td className="px-4 py-3 whitespace-nowrap">{fechaInv(e.fecha)}</td>
+                <td className="px-4 py-3 font-medium text-[#111827]">{e.proveedor}</td>
+                <td className="px-4 py-3 text-[#4B5563]">{e.albaran || "—"}</td>
+                <td className="px-4 py-3 text-right">{e.unidades}</td>
+                <td className="px-4 py-3 text-right">{euros(e.totalCoste)}</td>
+                <td className="px-4 py-3 text-[#4B5563]">{e.empleadoNombre}</td>
+              </tr>
+            ))}
+            {lista.length === 0 && <tr><td colSpan={6} className="px-4 py-10 text-center text-[#4B5563]">{entradas.cargando ? "Cargando…" : "Todavía no hay entradas. Cuando llegue un pedido, pulsa «Nueva entrada»."}</td></tr>}
+          </tbody>
+        </table>
+      </Tarjeta>
+      <ModalEntrada open={modal} onClose={() => setModal(false)} productos={productos} empleados={empleados} />
+      <Modal wide open={!!abierta} onClose={() => setAbierta(null)} title={abierta ? `Entrada · ${abierta.proveedor} · ${fechaInv(abierta.fecha)}` : ""}>
+        {abierta && <div className="text-sm">
+          {abierta.anulada && <p className="mb-3"><Badge tone="rojo">Anulada</Badge></p>}
+          <p className="text-[#4B5563] mb-3">Albarán: <b className="text-[#111827]">{abierta.albaran || "—"}</b> · Recibió: <b className="text-[#111827]">{abierta.empleadoNombre}</b></p>
+          {abierta.notas && <p className="text-[#4B5563] mb-3 whitespace-pre-line">Notas: {abierta.notas}</p>}
+          <table className="w-full mb-4">
+            <thead className="text-xs text-[#4B5563] border-b border-[#E5E7EB]"><tr><th className="text-left py-2">Producto</th><th className="text-right py-2">Uds.</th><th className="text-right py-2">Coste/ud</th><th className="text-right py-2">Importe</th></tr></thead>
+            <tbody>{(abierta.lineas || []).map((l, i) => (
+              <tr key={i} className="border-b border-[#F0F1F3]"><td className="py-2">{l.nombre}</td><td className="py-2 text-right">{l.cantidad}</td><td className="py-2 text-right">{euros(l.costeUnitario)}</td><td className="py-2 text-right">{euros((Number(l.cantidad) || 0) * (Number(l.costeUnitario) || 0))}</td></tr>
+            ))}</tbody>
+          </table>
+          <p className="text-right font-semibold text-[#111827] mb-4">Total (sin IVA): {euros(abierta.totalCoste)}</p>
+          {esSuper && !abierta.anulada && <BotonSecundario icon={RotateCcw} onClick={() => anular(abierta)}>Anular entrada (resta el stock)</BotonSecundario>}
+        </div>}
+      </Modal>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════
+// INFORMES — ventas, cobros, márgenes, caja, compras y stock (solo superadmin)
+// ════════════════════════════════════════════════════════════════════
+function descargarCSV(nombre, columnas, filas) {
+  const url = URL.createObjectURL(new Blob([aCSV(columnas, filas)], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a"); a.href = url; a.download = `${nombre}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+const pctInf = (n) => (n === null || n === undefined ? "—" : `${(Math.round(n * 10) / 10).toLocaleString("es-ES")} %`);
+const fmtCol = (c, v) => (v === null || v === undefined || v === "" ? "—" : c.tipo === "eur" ? euros(v) : c.tipo === "pct" ? pctInf(v) : c.tipo === "fecha" ? (v instanceof Date ? v.toLocaleDateString("es-ES") : fechaInv(v)) : c.tipo === "fechahora" ? `${v.toLocaleDateString("es-ES")} ${v.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}` : c.tipo === "num" ? (Number(v) || 0).toLocaleString("es-ES") : String(v));
+
+// Tabla de informe con barra opcional, fila de totales y descarga a Excel (CSV).
+function TablaInforme({ titulo, descripcion, columnas, filas, nombreCSV, barra, totales, vacio = "Sin datos en este periodo.", limite }) {
+  const [verTodo, setVerTodo] = useState(false);
+  const max = barra ? Math.max(...filas.map((f) => Math.abs(Number(f[barra]) || 0)), 0) : 0;
+  const visibles = limite && !verTodo ? filas.slice(0, limite) : filas;
+  return (
+    <Tarjeta className="mb-6 overflow-hidden informe-bloque">
+      <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3 flex-wrap">
+        <div>
+          <h3 className="font-semibold text-[#111827]">{titulo}</h3>
+          {descripcion && <p className="text-xs text-[#4B5563] mt-1 max-w-2xl">{descripcion}</p>}
+        </div>
+        {filas.length > 0 && nombreCSV && (
+          <button onClick={() => descargarCSV(nombreCSV, columnas.map((c) => ({ titulo: c.titulo, clave: c.clave, valor: c.csv || c.valor })), filas)} className="no-imprimir flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border border-[#E5E7EB] hover:bg-[#F3F4F6]">
+            <Download size={13} /> Excel
+          </button>
+        )}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-xs text-[#4B5563] bg-[#F9FAFB] border-y border-[#E5E7EB]"><tr>
+            {columnas.map((c) => <th key={c.clave + c.titulo} className={cx("px-4 py-2.5 font-semibold whitespace-nowrap", c.derecha ? "text-right" : "text-left")}>{c.titulo}</th>)}
+          </tr></thead>
+          <tbody>
+            {visibles.map((f, i) => (
+              <tr key={i} className="border-b border-[#F0F1F3] last:border-0">
+                {columnas.map((c, j) => (
+                  <td key={j} className={cx("px-4 py-2.5", c.derecha ? "text-right whitespace-nowrap" : "", j === 0 && "font-medium text-[#111827]", c.color?.(f))}>
+                    {fmtCol(c, typeof c.valor === "function" ? c.valor(f) : f[c.clave])}
+                    {barra && j === 0 && max > 0 && <div className="h-1.5 mt-1 rounded-full bg-[#2563EB]/70" style={{ width: `${Math.max(2, (Math.abs(Number(f[barra]) || 0) / max) * 100)}%`, background: Number(f[barra]) < 0 ? "#C64B3F" : undefined }} />}
+                  </td>
+                ))}
+              </tr>
+            ))}
+            {filas.length === 0 && <tr><td colSpan={columnas.length} className="px-4 py-8 text-center text-[#4B5563]">{vacio}</td></tr>}
+            {totales && filas.length > 0 && (
+              <tr className="bg-[#F9FAFB] border-t border-[#E5E7EB] font-semibold text-[#111827]">
+                {columnas.map((c, j) => <td key={j} className={cx("px-4 py-2.5", c.derecha && "text-right whitespace-nowrap")}>{j === 0 ? "Total" : totales[c.clave] !== undefined ? fmtCol(c, totales[c.clave]) : ""}</td>)}
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {limite && filas.length > limite && (
+        <button onClick={() => setVerTodo(!verTodo)} className="no-imprimir w-full text-xs font-medium py-2.5 border-t border-[#E5E7EB] hover:bg-[#F9FAFB]" style={{ color: PRIMARY }}>
+          {verTodo ? "Ver menos" : `Ver los ${filas.length}`}
+        </button>
+      )}
+    </Tarjeta>
+  );
+}
+
+function Kpi({ titulo, valor, detalle, tono, comparar }) {
+  const colores = { rojo: "text-[#C64B3F]", verde: "text-[#2E7D4F]", ambar: "text-[#A97B24]" };
+  return (
+    <Tarjeta className="p-4">
+      <p className="text-xs font-semibold text-[#4B5563] mb-1.5">{titulo}</p>
+      <p className={cx("text-2xl font-semibold", colores[tono] || "text-[#111827]")}>{valor}</p>
+      {comparar}
+      {detalle && <p className="text-xs text-[#4B5563] mt-1">{detalle}</p>}
+    </Tarjeta>
+  );
+}
+function Variacion({ actual, anterior }) {
+  if (!anterior) return <p className="text-xs text-[#9CA3AF] mt-1">Sin datos del periodo anterior</p>;
+  const d = ((actual - anterior) / Math.abs(anterior)) * 100;
+  const sube = d >= 0;
+  const Ico = sube ? TrendingUp : TrendingDown;
+  return <p className={cx("text-xs font-medium mt-1 flex items-center gap-1", sube ? "text-[#2E7D4F]" : "text-[#C64B3F]")}><Ico size={13} />{sube ? "+" : ""}{pctInf(d)} vs. periodo anterior ({euros(anterior)})</p>;
+}
+
+const SECCIONES_INFORME = [
+  ["resumen", "Resumen"], ["dias", "Por día"], ["productos", "Productos"], ["categorias", "Categorías"], ["cobros", "Cobros y pendientes"],
+  ["empleados", "Empleados"], ["clientes", "Clientes"], ["horas", "Horas y días"], ["iva", "IVA"], ["descuentos", "Ofertas y descuentos"],
+  ["devoluciones", "Devoluciones"], ["caja", "Caja"], ["compras", "Compras"], ["stock", "Stock"],
+];
+
+function Informes({ ventas, productos, caja, entradas, seccionInicial = "resumen" }) {
+  const [periodo, setPeriodo] = useState("mes");
+  const [desdeTxt, setDesdeTxt] = useState(fechaId(new Date(new Date().getFullYear(), new Date().getMonth(), 1)));
+  const [hastaTxt, setHastaTxt] = useState(fechaId());
+  const [seccion, setSeccion] = useState(seccionInicial);
+  const rango = useMemo(() => rangoPeriodo(periodo, new Date(), desdeTxt, hastaTxt), [periodo, desdeTxt, hastaTxt]);
+  const inf = useMemo(() => calcularInforme({ ventas: ventas.datos, productos: productos.datos, caja: caja.datos, entradas: entradas.datos, desde: rango.desde, hasta: rango.hasta }), [ventas.datos, productos.datos, caja.datos, entradas.datos, rango]);
+  const anterior = useMemo(() => resumenVentas(ventas.datos, rango.antDesde, rango.antHasta), [ventas.datos, rango]);
+  const R = inf.resumen;
+  const sufijo = `${diaId(rango.desde)}_${diaId(rango.hasta)}`;
+  const textoRango = diaId(rango.desde) === diaId(rango.hasta) ? rango.desde.toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : `del ${rango.desde.toLocaleDateString("es-ES")} al ${rango.hasta.toLocaleDateString("es-ES")}`;
+  const suma = (arr, k) => r2(arr.reduce((s, f) => s + (Number(f[k]) || 0), 0));
+  const C = (titulo, clave, tipo, extra = {}) => ({ titulo, clave, tipo, derecha: ["eur", "num", "pct"].includes(tipo), ...extra });
+  const colsMargen = [C("Base (sin IVA)", "base", "eur"), C("Coste", "coste", "eur"), C("Margen", "margen", "eur"), C("Margen %", "margenPct", "pct")];
+  const cargando = ventas.cargando || productos.cargando;
+  const ver = (id) => seccion === "resumen" ? false : seccion === id;
+
+  return (
+    <div className="informes">
+      <style>{`@media print { aside, .no-imprimir, .lg\\:hidden { display: none !important; } main { padding: 0 !important; max-width: none !important; } .informe-bloque { break-inside: avoid; box-shadow: none !important; } }`}</style>
+      <Cabecera titulo="Informes" subtitulo="Ventas, cobros, márgenes, caja, compras y stock del periodo que elijas.">
+        <div className="no-imprimir"><BotonSecundario icon={Printer} onClick={() => window.print()}>Imprimir / PDF</BotonSecundario></div>
+      </Cabecera>
+
+      <div className="no-imprimir flex flex-wrap gap-2 mb-3">
+        {PERIODOS.map(([id, txt]) => <PillFiltro key={id} activo={periodo === id} onClick={() => setPeriodo(id)}>{txt}</PillFiltro>)}
+      </div>
+      {periodo === "personalizado" && (
+        <div className="no-imprimir flex flex-wrap items-center gap-3 mb-3 text-sm">
+          <label className="flex items-center gap-2">Desde <input type="date" className={cx(inputCls, "w-auto")} value={desdeTxt} onChange={(e) => setDesdeTxt(e.target.value)} /></label>
+          <label className="flex items-center gap-2">Hasta <input type="date" className={cx(inputCls, "w-auto")} value={hastaTxt} onChange={(e) => setHastaTxt(e.target.value)} /></label>
+        </div>
+      )}
+      <p className="text-sm text-[#4B5563] mb-5">Periodo: <b className="text-[#111827] first-letter:uppercase">{textoRango}</b>{cargando && " · cargando datos…"}</p>
+
+      <div className="no-imprimir flex gap-1 mb-6 overflow-x-auto pb-1">
+        {SECCIONES_INFORME.map(([id, txt]) => (
+          <button key={id} onClick={() => setSeccion(id)} className={cx("px-3.5 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors", seccion === id ? "bg-[#EFF3FE] text-[#2563EB]" : "text-[#4B5563] hover:bg-[#F3F4F6]")}>{txt}</button>
+        ))}
+      </div>
+
+      {seccion === "resumen" && (<>
+        <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280] mb-2">Ventas</p>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+          <Kpi titulo="Ventas netas (con IVA)" valor={euros(R.netas)} comparar={<Variacion actual={R.netas} anterior={anterior.netas} />} detalle={`Base ${euros(R.base)} + IVA ${euros(R.iva)}`} />
+          <Kpi titulo="Tickets" valor={R.tickets.toLocaleString("es-ES")} detalle={`Ticket medio ${euros(R.ticketMedio)} · ${R.udsPorTicket.toLocaleString("es-ES")} uds./ticket`} />
+          <Kpi titulo="Unidades vendidas" valor={R.unidades.toLocaleString("es-ES")} detalle={`${R.conCliente} tickets con cliente identificado`} />
+          <Kpi titulo="Devoluciones" valor={euros(R.devoluciones)} tono={R.numDevoluciones ? "rojo" : undefined} detalle={`${R.numDevoluciones} tickets de devolución`} />
+          <Kpi titulo="Margen bruto (sin IVA)" valor={euros(R.margen)} tono={R.margen >= 0 ? "verde" : "rojo"} detalle={R.margenPct === null ? "Pon el precio de coste a los productos para verlo" : `${pctInf(R.margenPct)} sobre ventas · coste ${euros(R.coste)}`} />
+          <Kpi titulo="Descuentos concedidos" valor={euros(R.dtoManual + R.dtoOfertas)} detalle={`Manuales ${euros(R.dtoManual)} · ofertas ${euros(R.dtoOfertas)}`} />
+          <Kpi titulo="Fiado en el periodo" valor={euros(R.fiadoEnPeriodo)} tono={R.fiadoEnPeriodo ? "ambar" : undefined} detalle="Ventas que se dejaron a deber" />
+          <Kpi titulo="Compras a proveedores" valor={euros(R.compras)} detalle={`${R.numEntradas} entradas de mercancía (sin IVA)`} />
+        </div>
+        <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280] mb-2">Dinero y control</p>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+          <Kpi titulo="Dinero cobrado" valor={euros(R.cobrado)} detalle={`${R.numCobros} cobros${R.pagadoConBono ? ` · además ${euros(R.pagadoConBono)} pagados con bono regalo` : ""}`} />
+          <Kpi titulo="Pendiente de cobro (hoy)" valor={euros(R.pendienteTotal)} tono={R.pendienteTotal ? "ambar" : undefined} detalle={`${R.numPendientes} ventas fiadas sin cobrar (todas las fechas)`} />
+          <Kpi titulo="Descuadre de caja" valor={euros(R.descuadre)} tono={Math.abs(R.descuadre) > 0.009 ? "rojo" : "verde"} detalle={R.cajasSinCerrar ? `${R.cajasSinCerrar} día(s) sin cerrar la caja` : "Suma de diferencias en los cierres"} />
+          <Kpi titulo="Stock valorado" valor={euros(R.valorStockCoste)} detalle={`A precio de coste · a PVP ${euros(R.valorStockVenta)}`} />
+        </div>
+        {(R.productosSinCoste.length > 0 || R.prodSinCoste > 0 || R.negativos > 0 || R.cajasSinCerrar > 0 || inf.bajoMinimo.length > 0) && (
+          <Tarjeta className="p-5 mb-6 border-[#FDE68A] bg-[#FFFBEB]">
+            <p className="font-semibold text-[#92400E] mb-2 flex items-center gap-2"><AlertTriangle size={16} /> Cosas a revisar</p>
+            <ul className="text-sm text-[#92400E] space-y-1 list-disc pl-5">
+              {R.productosSinCoste.length > 0 && <li>{R.productosSinCoste.length} producto(s) vendidos sin precio de coste: el margen no los incluye ({R.productosSinCoste.slice(0, 5).join(", ")}{R.productosSinCoste.length > 5 ? "…" : ""}).</li>}
+              {R.prodSinCoste > 0 && <li>{R.prodSinCoste} producto(s) con stock y sin precio de coste: el valor del stock está incompleto.</li>}
+              {R.negativos > 0 && <li>{R.negativos} producto(s) con stock negativo: se vendió más de lo que había registrado. Falta apuntar una entrada o hacer recuento.</li>}
+              {R.cajasSinCerrar > 0 && <li>{R.cajasSinCerrar} día(s) del periodo con la caja abierta sin cerrar.</li>}
+              {inf.bajoMinimo.length > 0 && <li>{inf.bajoMinimo.length} producto(s) en o por debajo del stock mínimo (mira la pestaña «Stock»).</li>}
+            </ul>
+          </Tarjeta>
+        )}
+        <TablaInforme titulo="Lo más vendido" columnas={[C("Producto", "nombre"), C("Uds.", "unidades", "num"), C("Importe", "importe", "eur"), C("Margen", "margen", "eur")]} filas={inf.porProducto.slice(0, 10)} barra="importe" />
+        <TablaInforme titulo="Cobros por forma de pago" columnas={[C("Forma de pago", "metodo", undefined, { valor: (f) => nombreMetodo(f.metodo) }), C("Operaciones", "operaciones", "num"), C("Importe", "importe", "eur")]} filas={inf.cobros} barra="importe" />
+      </>)}
+
+      {ver("dias") && <TablaInforme titulo="Ventas por día" descripcion="Ventas netas = ventas − devoluciones. Importes con IVA." nombreCSV={`ventas-por-dia_${sufijo}`} barra="netas"
+        columnas={[C("Día", "dia", "fecha"), C("Tickets", "tickets", "num"), C("Uds.", "unidades", "num"), C("Ventas", "brutas", "eur"), C("Devoluciones", "devoluciones", "eur"), C("Netas", "netas", "eur")]}
+        filas={inf.porDia} totales={{ tickets: suma(inf.porDia, "tickets"), unidades: suma(inf.porDia, "unidades"), brutas: suma(inf.porDia, "brutas"), devoluciones: suma(inf.porDia, "devoluciones"), netas: suma(inf.porDia, "netas") }} />}
+
+      {ver("productos") && <TablaInforme titulo="Ventas por producto" descripcion="Unidades e importes netos de devoluciones. Margen = base sin IVA − coste. «—» si el producto no tiene precio de coste." nombreCSV={`ventas-por-producto_${sufijo}`} barra="importe" limite={50}
+        columnas={[C("Producto", "nombre"), C("Categoría", "categoria"), C("Uds.", "unidades", "num"), C("Importe (con IVA)", "importe", "eur"), ...colsMargen, C("Stock actual", "stock", "num")]}
+        filas={inf.porProducto} totales={{ unidades: suma(inf.porProducto, "unidades"), importe: suma(inf.porProducto, "importe"), base: suma(inf.porProducto, "base") }} />}
+
+      {ver("categorias") && <TablaInforme titulo="Ventas por categoría" nombreCSV={`ventas-por-categoria_${sufijo}`} barra="importe"
+        columnas={[C("Categoría", "categoria"), C("Uds.", "unidades", "num"), C("Importe (con IVA)", "importe", "eur"), ...colsMargen]}
+        filas={inf.porCategoria} totales={{ unidades: suma(inf.porCategoria, "unidades"), importe: suma(inf.porCategoria, "importe"), base: suma(inf.porCategoria, "base") }} />}
+
+      {ver("cobros") && (<>
+        <TablaInforme titulo="Dinero cobrado por forma de pago" descripcion="Por la fecha en que se cobró (las ventas fiadas cuentan el día que se pagan). Las devoluciones restan. El bono regalo no es dinero que entre: se muestra aparte." nombreCSV={`cobros_${sufijo}`} barra="importe"
+          columnas={[C("Forma de pago", "metodo", undefined, { valor: (f) => nombreMetodo(f.metodo), csv: (f) => nombreMetodo(f.metodo) }), C("Operaciones", "operaciones", "num"), C("Importe", "importe", "eur")]}
+          filas={inf.cobros} totales={{ operaciones: suma(inf.cobros, "operaciones"), importe: suma(inf.cobros, "importe") }} />
+        <TablaInforme titulo="Clientes que deben dinero (a día de hoy)" descripcion="Ventas fiadas que siguen sin cobrar, de cualquier fecha." nombreCSV="pendientes-de-cobro"
+          columnas={[C("Cliente", "nombre"), C("Nº socio", "socio"), C("Ventas", "tickets", "num"), C("Desde", "desde", "fecha"), C("Debe", "importe", "eur")]}
+          filas={inf.deudores} totales={{ tickets: suma(inf.deudores, "tickets"), importe: suma(inf.deudores, "importe") }} vacio="Nadie debe nada." />
+      </>)}
+
+      {ver("empleados") && <TablaInforme titulo="Ventas por empleado" nombreCSV={`ventas-por-empleado_${sufijo}`} barra="ventas"
+        columnas={[C("Empleado", "nombre"), C("Tickets", "tickets", "num"), C("Uds.", "unidades", "num"), C("Ventas", "ventas", "eur"), C("Ticket medio", "ticketMedio", "eur"), C("Devoluciones", "devoluciones", "eur")]}
+        filas={inf.porEmpleado} totales={{ tickets: suma(inf.porEmpleado, "tickets"), unidades: suma(inf.porEmpleado, "unidades"), ventas: suma(inf.porEmpleado, "ventas"), devoluciones: suma(inf.porEmpleado, "devoluciones") }} />}
+
+      {ver("clientes") && <TablaInforme titulo="Mejores clientes" descripcion={`${R.conCliente} de ${R.tickets} tickets tienen cliente identificado.`} nombreCSV={`ventas-por-cliente_${sufijo}`} barra="netas" limite={50}
+        columnas={[C("Cliente", "nombre"), C("Nº socio", "socio"), C("Tickets", "tickets", "num"), C("Compras netas", "netas", "eur"), C("Última compra", "ultima", "fecha")]}
+        filas={inf.porCliente} totales={{ tickets: suma(inf.porCliente, "tickets"), netas: suma(inf.porCliente, "netas") }} />}
+
+      {ver("horas") && (<>
+        <TablaInforme titulo="Ventas por hora del día" descripcion="Para saber a qué horas se vende más y organizar los turnos." nombreCSV={`ventas-por-hora_${sufijo}`} barra="netas"
+          columnas={[C("Hora", "hora", undefined, { valor: (f) => `${String(f.hora).padStart(2, "0")}:00 – ${String(f.hora).padStart(2, "0")}:59` }), C("Tickets", "tickets", "num"), C("Ventas netas", "netas", "eur")]} filas={inf.porHora} />
+        <TablaInforme titulo="Ventas por día de la semana" nombreCSV={`ventas-por-dia-semana_${sufijo}`} barra="netas"
+          columnas={[C("Día", "dia"), C("Tickets", "tickets", "num"), C("Ventas netas", "netas", "eur")]} filas={inf.porSemana} />
+      </>)}
+
+      {ver("iva") && <TablaInforme titulo="Resumen de IVA (repercutido)" descripcion="Base imponible y cuota por tipo de IVA, ya descontadas las devoluciones. Útil para la gestoría." nombreCSV={`iva_${sufijo}`}
+        columnas={[C("Tipo de IVA", "tipo", undefined, { valor: (f) => `${f.tipo} %` }), C("Base imponible", "base", "eur"), C("Cuota IVA", "cuota", "eur"), C("Total", "total", "eur")]}
+        filas={inf.porIVA} totales={{ base: suma(inf.porIVA, "base"), cuota: suma(inf.porIVA, "cuota"), total: suma(inf.porIVA, "total") }} />}
+
+      {ver("descuentos") && (<>
+        <TablaInforme titulo="Ventas con ofertas" descripcion="Productos vendidos con una oferta activa y lo que se descontó." nombreCSV={`ofertas_${sufijo}`} barra="importe"
+          columnas={[C("Oferta", "nombre"), C("Uds.", "unidades", "num"), C("Vendido", "importe", "eur"), C("Descontado", "descuento", "eur")]}
+          filas={inf.porOferta} totales={{ unidades: suma(inf.porOferta, "unidades"), importe: suma(inf.porOferta, "importe"), descuento: suma(inf.porOferta, "descuento") }} />
+        <TablaInforme titulo="Tickets con descuento o precio cambiado a mano" descripcion="Para vigilar los descuentos que se hacen en caja." nombreCSV={`descuentos-manuales_${sufijo}`} limite={50}
+          columnas={[C("Ticket", "numero"), C("Fecha", "fecha", "fechahora"), C("Empleado", "empleado"), C("Cliente", "cliente"), C("Descuento", "descuento", "eur"), C("Total ticket", "total", "eur")]}
+          filas={inf.descuentos} totales={{ descuento: suma(inf.descuentos, "descuento"), total: suma(inf.descuentos, "total") }} vacio="No se han hecho descuentos manuales." />
+      </>)}
+
+      {ver("devoluciones") && <TablaInforme titulo="Devoluciones y anulaciones" nombreCSV={`devoluciones_${sufijo}`}
+        columnas={[C("Nº devolución", "numero"), C("Fecha", "fecha", "fechahora"), C("Del ticket", "de"), C("Motivo", "motivo"), C("Empleado", "empleado"), C("Importe", "importe", "eur")]}
+        filas={inf.devoluciones} totales={{ importe: suma(inf.devoluciones, "importe") }} vacio="No hay devoluciones en este periodo." />}
+
+      {ver("caja") && <TablaInforme titulo="Cierres de caja" descripcion="Diferencia = efectivo contado − efectivo esperado. En rojo, los días que no cuadró." nombreCSV={`caja_${sufijo}`}
+        columnas={[C("Día", "fecha", "fecha"), C("Estado", "estado", undefined, { valor: (f) => (f.estado === "cerrada" ? "Cerrada" : "Sin cerrar"), color: (f) => (f.estado !== "cerrada" ? "text-[#A97B24]" : "") }), C("Abrió", "abre"), C("Cerró", "cierra"), C("Fondo", "fondo", "eur"), C("Esperado", "esperado", "eur"), C("Contado", "contado", "eur"), C("Diferencia", "diferencia", "eur", { color: (f) => (Math.abs(Number(f.diferencia) || 0) > 0.009 ? "text-[#C64B3F] font-semibold" : "") }), C("Cobrado", "total", "eur")]}
+        filas={inf.cajas} totales={{ diferencia: R.descuadre, total: suma(inf.cajas, "total") }} vacio="No se abrió la caja en este periodo." />}
+
+      {ver("compras") && (<>
+        <TablaInforme titulo="Compras por proveedor" descripcion="Entradas de mercancía registradas (importes sin IVA)." nombreCSV={`compras-por-proveedor_${sufijo}`} barra="coste"
+          columnas={[C("Proveedor", "proveedor"), C("Entradas", "entradas", "num"), C("Uds.", "unidades", "num"), C("Coste", "coste", "eur")]}
+          filas={inf.porProveedor} totales={{ entradas: suma(inf.porProveedor, "entradas"), unidades: suma(inf.porProveedor, "unidades"), coste: suma(inf.porProveedor, "coste") }} vacio="No hay entradas de mercancía en este periodo. Se apuntan en Catálogo → Entradas de mercancía." />
+        <TablaInforme titulo="Entradas de mercancía" nombreCSV={`entradas_${sufijo}`}
+          columnas={[C("Fecha", "fecha", "fecha"), C("Proveedor", "proveedor"), C("Albarán", "albaran"), C("Recibió", "empleadoNombre"), C("Uds.", "unidades", "num"), C("Coste", "totalCoste", "eur")]}
+          filas={inf.entradas} />
+      </>)}
+
+      {ver("stock") && (<>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+          <Kpi titulo="Stock a precio de coste" valor={euros(R.valorStockCoste)} detalle={R.prodSinCoste ? `${R.prodSinCoste} productos sin coste no suman` : "Dinero invertido en tienda"} />
+          <Kpi titulo="Stock a precio de venta" valor={euros(R.valorStockVenta)} detalle="Con IVA" />
+          <Kpi titulo="Bajo mínimo" valor={inf.bajoMinimo.length} tono={inf.bajoMinimo.length ? "ambar" : "verde"} detalle="Productos a reponer" />
+          <Kpi titulo="Sin ventas en el periodo" valor={inf.sinVentas.length} detalle="Con stock pero sin vender" />
+        </div>
+        <TablaInforme titulo="Productos a reponer" descripcion="Stock actual igual o por debajo del mínimo." nombreCSV="productos-a-reponer"
+          columnas={[C("Producto", "nombre"), C("Categoría", "categoria"), C("Proveedor", "proveedor"), C("Stock", "stock", "num", { color: (f) => (f.stock < 0 ? "text-[#C64B3F] font-semibold" : "") }), C("Mínimo", "minimo", "num")]}
+          filas={inf.bajoMinimo} vacio="Todo el stock está por encima del mínimo." />
+        <TablaInforme titulo="Productos parados (con stock y sin ventas en el periodo)" descripcion="Ordenados por dinero inmovilizado. Candidatos a oferta o a no volver a pedir." nombreCSV={`productos-parados_${sufijo}`} limite={30}
+          columnas={[C("Producto", "nombre"), C("Categoría", "categoria"), C("Stock", "stock", "num"), C("Valor (coste)", "valor", "eur")]}
+          filas={inf.sinVentas} totales={{ stock: suma(inf.sinVentas, "stock"), valor: suma(inf.sinVentas, "valor") }} />
+      </>)}
+    </div>
+  );
+}
+
 export default function App() {
   const { currentUser, userRole, modulosActivos, cargandoAuth } = useAuthProshop();
   const [vista, setVista] = useState("panel");
@@ -4907,6 +5375,7 @@ export default function App() {
   const programasInv = useColeccion("proshop_inventario_prog", "fecha", "asc");
   const clientes = useClientes();
   const bonos = useColeccion(COL_BONOS, "creadoEn", "desc");
+  const entradas = useColeccion(COL_ENTRADAS, "creadoEn", "desc");
   useInventariosAuto(productos, inventarios, programasInv);
 
   useSemillas(empleados, categorias);
@@ -4915,6 +5384,7 @@ export default function App() {
     panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas", pendientes: "Pendientes de pago",
     fichajes: "Fichajes", productos: "Productos", ofertas: "Ofertas", equipo: "Equipo",
     ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", clientes: "Clientes", bonos: "Bonos regalo", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
+    entradas: "Entradas de mercancía", informes: "Informes",
   };
 
   if (cargandoAuth) return <CargandoAuth />;
@@ -4957,6 +5427,8 @@ export default function App() {
           {vista === "productos" && <Productos productos={productos} categorias={categorias} />}
           {vista === "ofertas" && <Ofertas ofertas={ofertas} productos={productos} categorias={categorias} />}
           {vista === "inventario" && <Inventarios productos={productos} categorias={categorias} inventarios={inventarios} programas={programasInv} userRole={userRole} currentUser={currentUser} />}
+          {vista === "entradas" && <EntradasMercancia entradas={entradas} productos={productos} empleados={empleados} esSuper={userRole === "superadmin"} />}
+          {vista === "informes" && userRole === "superadmin" && <Informes ventas={ventas} productos={productos} caja={caja} entradas={entradas} />}
           {vista === "equipo" && <Equipo empleados={empleados} />}
           {vista === "ajustes" && <AjustesProshopView ventas={ventas} caja={caja} />}
         </main>
