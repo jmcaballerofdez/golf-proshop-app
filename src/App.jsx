@@ -1045,54 +1045,111 @@ function Fichajes({ empleados, fichajes }) {
 // CAJA DIARIA (apertura / cierre)
 // ════════════════════════════════════════════════════════════════════
 
-// Modal compartido para abrir o cerrar caja, con PIN del empleado y los
-// campos propios de cada acción (fondo inicial al abrir, efectivo
-// contado + notas al cerrar).
+// Billetes y monedas de euro, en céntimos para sumar sin errores de redondeo.
+const BILLETES = [50000, 20000, 10000, 5000, 2000, 1000, 500];
+const MONEDAS = [200, 100, 50, 20, 10, 5, 2, 1];
+const nombreValor = (c) => (c >= 100 ? `${c / 100} €` : `${c} cént.`);
+// Total en euros de un conteo { "5000": 3, "200": 10, ... } (claves en céntimos).
+const totalConteo = (conteo = {}) =>
+  Object.entries(conteo).reduce((s, [c, n]) => s + Number(c) * (Number(n) || 0), 0) / 100;
+
+// Cuadrícula para contar cuántos billetes y monedas hay de cada valor.
+function ConteoEfectivo({ conteo, setConteo }) {
+  const fila = (c) => {
+    const n = conteo[c] ?? "";
+    const sub = (Number(n) || 0) * c / 100;
+    return (
+      <div key={c} className="flex items-center gap-2 py-1">
+        <span className="w-16 text-sm font-medium text-[#111827] text-right">{nombreValor(c)}</span>
+        <span className="text-xs text-[#4B5563]">×</span>
+        <input type="number" inputMode="numeric" min="0" step="1" value={n} placeholder="0"
+          onChange={(e) => setConteo({ ...conteo, [c]: e.target.value.replace(/\D/g, "") })}
+          onFocus={(e) => e.target.select()}
+          className={cx(inputCls, "!w-20 !py-1.5 text-center")} />
+        <span className={cx("flex-1 text-right text-sm", sub > 0 ? "text-[#111827] font-medium" : "text-[#9CA3AF]")}>{euros(sub)}</span>
+      </div>
+    );
+  };
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 mb-3">
+      <div>
+        <p className="text-xs font-semibold text-[#4B5563] uppercase tracking-wide mb-1">Billetes</p>
+        {BILLETES.map(fila)}
+      </div>
+      <div>
+        <p className="text-xs font-semibold text-[#4B5563] uppercase tracking-wide mb-1 mt-3 sm:mt-0">Monedas</p>
+        {MONEDAS.map(fila)}
+      </div>
+    </div>
+  );
+}
+
+// Desglose guardado de un conteo, en una línea ("3 × 50 € · 10 × 2 € …").
+function textoConteo(conteo) {
+  if (!conteo) return "";
+  return [...BILLETES, ...MONEDAS].filter((c) => Number(conteo[c]) > 0).map((c) => `${conteo[c]} × ${nombreValor(c)}`).join(" · ");
+}
+
+// Modal compartido para abrir o cerrar caja, con PIN del empleado y el
+// conteo de billetes y monedas (fondo inicial al abrir, efectivo contado
+// + notas al cerrar).
 function ModalCaja({ open, onClose, accion, empleados, efectivoEsperado, onConfirmar }) {
   const [empleadoId, setEmpleadoId] = useState("");
   const [pin, setPin] = useState("");
-  const [importe, setImporte] = useState("");
+  const [conteo, setConteo] = useState({});
   const [notas, setNotas] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (open) { setEmpleadoId(empleados.datos[0]?.id || ""); setPin(""); setImporte(""); setNotas(""); setError(""); }
+    if (open) { setEmpleadoId(empleados.datos[0]?.id || ""); setPin(""); setConteo({}); setNotas(""); setError(""); }
   }, [open]);
 
   if (!open) return null;
   const empleado = empleados.datos.find((e) => e.id === empleadoId);
   const esApertura = accion === "apertura";
+  const total = totalConteo(conteo);
+  const diferencia = total - efectivoEsperado;
 
   function confirmar() {
     if (!empleado) { setError("Selecciona un empleado."); return; }
     if (pin.length !== 4) { setError("El PIN debe tener 4 dígitos."); return; }
     if (empleado.pin && pin !== empleado.pin) { setError("PIN incorrecto."); return; }
-    if (importe === "" || Number.isNaN(Number(importe))) { setError(esApertura ? "Indica el fondo inicial." : "Indica el efectivo contado."); return; }
-    onConfirmar({ empleado, importe: Number(importe), notas });
+    if (total === 0 && !window.confirm(esApertura ? "El fondo inicial es 0 €. ¿Abrir la caja igualmente?" : "El efectivo contado es 0 €. ¿Cerrar la caja igualmente?")) return;
+    // Guardamos solo los valores con alguna unidad.
+    const limpio = Object.fromEntries(Object.entries(conteo).filter(([, n]) => Number(n) > 0).map(([c, n]) => [c, Number(n)]));
+    onConfirmar({ empleado, importe: total, conteo: limpio, notas });
   }
 
   return (
-    <Modal open={open} onClose={onClose} title={esApertura ? "Abrir caja" : "Cerrar caja"}>
-      <Field label="Empleado">
-        <select className={inputCls} value={empleadoId} onChange={(e) => setEmpleadoId(e.target.value)}>
-          {empleados.datos.map((e) => <option key={e.id} value={e.id}>{e.nombre}</option>)}
-        </select>
-      </Field>
-      <Field label="PIN de 4 dígitos">
-        <input type="password" inputMode="numeric" maxLength={4} value={pin}
-          onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} className={cx(inputCls, "text-center text-lg tracking-widest")} />
-      </Field>
-      <Field label={esApertura ? "Fondo inicial en caja" : "Efectivo contado ahora"}>
-        <input type="number" step="0.01" min="0" value={importe} onChange={(e) => setImporte(e.target.value)} className={inputCls} placeholder="0,00" />
-      </Field>
+    <Modal open={open} onClose={onClose} title={esApertura ? "Abrir caja · conteo de efectivo" : "Cerrar caja · conteo de efectivo"} wide>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Empleado">
+          <select className={inputCls} value={empleadoId} onChange={(e) => setEmpleadoId(e.target.value)}>
+            {empleados.datos.map((e) => <option key={e.id} value={e.id}>{e.nombre}</option>)}
+          </select>
+        </Field>
+        <Field label="PIN de 4 dígitos">
+          <input type="password" inputMode="numeric" maxLength={4} value={pin}
+            onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} className={cx(inputCls, "text-center text-lg tracking-widest")} />
+        </Field>
+      </div>
+      <p className="text-[13px] font-medium text-[#111827] mb-1">Cuenta cuántos billetes y monedas hay de cada valor</p>
+      <ConteoEfectivo conteo={conteo} setConteo={setConteo} />
+      <div className="rounded-xl p-3.5 mb-3.5 flex items-center justify-between" style={{ background: `${PRIMARY}12` }}>
+        <p className="text-sm font-semibold text-[#4B5563]">{esApertura ? "Fondo inicial" : "Total contado"}</p>
+        <p className="text-xl font-semibold" style={{ color: PRIMARY }}>{euros(total)}</p>
+      </div>
       {!esApertura && (
-        <p className="text-xs text-[#4B5563] -mt-2.5 mb-3.5">Efectivo esperado según ventas del día: <strong>{euros(efectivoEsperado)}</strong></p>
+        <div className="flex items-center justify-between flex-wrap gap-2 text-sm text-[#4B5563] -mt-1.5 mb-3.5">
+          <span>Efectivo esperado según ventas del día: <strong>{euros(efectivoEsperado)}</strong></span>
+          <ResumenDiferencia diferencia={diferencia} />
+        </div>
       )}
       <Field label="Notas (opcional)">
         <textarea rows={2} value={notas} onChange={(e) => setNotas(e.target.value)} className={inputCls} placeholder="Cualquier incidencia a registrar…" />
       </Field>
       {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
-      <BotonPrimario icon={esApertura ? Unlock : Lock} onClick={confirmar}>{esApertura ? "Abrir caja" : "Cerrar caja"}</BotonPrimario>
+      <BotonPrimario icon={esApertura ? Unlock : Lock} onClick={confirmar}>{esApertura ? `Abrir caja con ${euros(total)}` : `Cerrar caja con ${euros(total)}`}</BotonPrimario>
     </Modal>
   );
 }
@@ -1152,22 +1209,22 @@ function Caja({ caja, ventas, empleados }) {
   const totalVentas = cobrosHoy.reduce((s, v) => s + (v.total || 0), 0);
   const efectivoEsperado = (cajaHoy?.fondoInicial || 0) + ventasEfectivo;
 
-  async function abrirCaja({ empleado, importe, notas }) {
+  async function abrirCaja({ empleado, importe, conteo, notas }) {
     await guardarDocId("proshop_caja", hoyId, {
       fecha: hoyId, estado: "abierta",
-      fondoInicial: importe, notasApertura: notas,
+      fondoInicial: importe, conteoApertura: conteo, notasApertura: notas,
       empleadoAperturaId: empleado.id, empleadoAperturaNombre: empleado.nombre,
       horaApertura: serverTimestamp(),
     });
     setModal(null);
   }
-  async function cerrarCaja({ empleado, importe, notas }) {
+  async function cerrarCaja({ empleado, importe, conteo, notas }) {
     const diferencia = importe - efectivoEsperado;
     await guardarDocId("proshop_caja", hoyId, {
       estado: "cerrada",
       empleadoCierreId: empleado.id, empleadoCierreNombre: empleado.nombre,
       horaCierre: serverTimestamp(), notasCierre: notas,
-      efectivoContado: importe, efectivoEsperado, diferencia,
+      efectivoContado: importe, conteoCierre: conteo, efectivoEsperado, diferencia,
       ventasEfectivo, ventasTarjeta, ventasBono, ventasBizum, ventasTransferencia, desglosePago, totalVentas, totalPendienteHoy,
     });
     setModal(null);
@@ -1201,6 +1258,7 @@ function Caja({ caja, ventas, empleados }) {
               <p className="text-sm text-[#4B5563] mt-2">
                 Abierta por {cajaHoy.empleadoAperturaNombre} a las {horaCorta(cajaHoy.horaApertura)} · Fondo inicial {euros(cajaHoy.fondoInicial)}
               </p>
+              {cajaHoy.conteoApertura && <p className="text-xs text-[#4B5563] mt-1">Fondo: {textoConteo(cajaHoy.conteoApertura)}</p>}
             </div>
             <BotonPrimario icon={Lock} onClick={() => setModal("cierre")}>Cerrar caja</BotonPrimario>
           </div>
@@ -1239,6 +1297,7 @@ function Caja({ caja, ventas, empleados }) {
           </div>
           <ResumenDiferencia diferencia={cajaHoy.diferencia || 0} />
           <div className="mt-4"><DesglosePago desglose={desglosePago} total={totalVentas} numVentas={cobrosHoy.length} pendiente={totalPendienteHoy} numPendientes={pendientesHoy.length} /></div>
+          {cajaHoy.conteoCierre && <p className="text-xs text-[#4B5563] mt-3">Efectivo contado: {textoConteo(cajaHoy.conteoCierre)}</p>}
           {cajaHoy.notasCierre && <p className="text-sm text-[#4B5563] mt-3">Notas: {cajaHoy.notasCierre}</p>}
         </Tarjeta>
       )}
