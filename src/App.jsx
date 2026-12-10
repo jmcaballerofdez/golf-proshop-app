@@ -1293,6 +1293,52 @@ async function comprimirFoto(file, max = 1200) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+// Imagen del producto (la que sale en el TPV y en la lista). Si no tiene, usa la primera foto de la web.
+const imagenDe = (p) => p?.imagen || p?.web?.fotos?.[0] || "";
+function MiniaturaProducto({ producto, size = 40 }) {
+  const src = imagenDe(producto);
+  if (!src) return <Avatar nombre={producto.nombre} />;
+  return <img src={src} alt="" loading="lazy" className="rounded-lg object-contain bg-white border border-[#E5E7EB] shrink-0" style={{ width: size, height: size }} />;
+}
+function FotoProducto({ imagen, setImagen, productoId, nombre }) {
+  const [subiendo, setSubiendo] = useState(false);
+  const [error, setError] = useState("");
+  async function subir(e) {
+    const a = e.target.files?.[0];
+    e.target.value = "";
+    if (!a) return;
+    setSubiendo(true); setError("");
+    try {
+      const blob = await comprimirFoto(a);
+      const r = refStorage(storage, `tienda/productos/${productoId}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`);
+      await uploadBytes(r, blob, { contentType: "image/jpeg", cacheControl: "public, max-age=31536000" });
+      setImagen(await getDownloadURL(r));
+    } catch (err) {
+      console.error(err);
+      setError("No se ha podido subir la imagen. Prueba con otra (JPG o PNG).");
+    } finally { setSubiendo(false); }
+  }
+  return (
+    <div className="flex items-center gap-4 mb-4">
+      <div className="w-28 h-28 rounded-xl border-2 border-[#E5E7EB] bg-white overflow-hidden flex items-center justify-center shrink-0">
+        {subiendo ? <Loader2 size={22} className="animate-spin text-[#2563EB]" /> : imagen ? <img src={imagen} alt="" className="w-full h-full object-contain" /> : <Avatar nombre={nombre || "?"} />}
+      </div>
+      <div>
+        <p className="text-[13px] font-medium text-[#111827] mb-1.5">Imagen del producto</p>
+        <div className="flex flex-wrap gap-2">
+          <label className={cx("inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#B8C7D8] text-sm text-[#2563EB] bg-white", subiendo ? "opacity-60" : "cursor-pointer hover:bg-[#F3F4F6]")}>
+            <ImagePlus size={15} /> {imagen ? "Cambiar imagen" : "Subir imagen"}
+            <input type="file" accept="image/*" className="hidden" disabled={subiendo} onChange={subir} />
+          </label>
+          {imagen && !subiendo && <button type="button" onClick={() => setImagen("")} className="px-3 py-2 rounded-lg text-sm text-[#C64B3F] hover:bg-[#E2685C29]">Quitar</button>}
+        </div>
+        <p className="text-xs text-[#4B5563] mt-1.5">Desde el móvil o la tablet puedes hacer la foto directamente.</p>
+        {error && <p className="text-xs text-[#C64B3F] mt-1">{error}</p>}
+      </div>
+    </div>
+  );
+}
+
 function SeccionTiendaOnline({ web, setWeb, productoId, nombreTPV, precioTPV }) {
   const [subiendo, setSubiendo] = useState(false);
   const [error, setError] = useState("");
@@ -1414,7 +1460,7 @@ function CodigoBarras({ codigo, alto = 28, className = "" }) {
 }
 
 function ModalProducto({ open, onClose, producto, categorias, productos = [] }) {
-  const vacio = { nombre: "", categoria: categorias[0]?.nombre || "", precioVentaSinIVA: "", porcentajeIVA: IVA_DEFECTO, codigoBarras: "", stockActual: 0, stockMinimo: 3, unidad: "ud", proveedor: "", activo: true, web: WEB_VACIO };
+  const vacio = { nombre: "", categoria: categorias[0]?.nombre || "", precioVentaSinIVA: "", porcentajeIVA: IVA_DEFECTO, codigoBarras: "", imagen: "", stockActual: 0, stockMinimo: 3, unidad: "ud", proveedor: "", activo: true, web: WEB_VACIO };
   const [form, setForm] = useState(vacio);
   const [idNuevo] = useState(() => doc(coleccionClub("proshop_productos")).id);
   const [guardando, setGuardando] = useState(false);
@@ -1439,6 +1485,7 @@ function ModalProducto({ open, onClose, producto, categorias, productos = [] }) 
 
   return (
     <Modal open={open} onClose={onClose} title={producto ? "Editar producto" : "Nuevo producto"} wide>
+      <FotoProducto imagen={form.imagen || ""} setImagen={(url) => setForm((f) => ({ ...f, imagen: url }))} productoId={productoId} nombre={form.nombre} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
         <Field label="Nombre del producto">
           <input className={inputCls} value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} />
@@ -1516,7 +1563,7 @@ function Productos({ productos, categorias }) {
                 <tr key={p.id} className="border-b border-[#F0F1F3] last:border-0 hover:bg-[#F3F4F6] transition-colors">
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-3">
-                      <Avatar nombre={p.nombre} />
+                      <MiniaturaProducto producto={p} size={44} />
                       <span><span className="block text-[#111827] font-medium">{p.nombre}</span>{p.codigoBarras ? <CodigoBarras codigo={p.codigoBarras} alto={20} className="mt-1" /> : <span className="block text-[11px] text-[#9CA3AF]">Sin código de barras</span>}</span>
                       {p.web?.publicar && <Badge tone={p.web?.fotos?.length ? "verde" : "dorado"}>{p.web?.fotos?.length ? "Web" : "Web · sin foto"}</Badge>}
                     </div>
@@ -2155,7 +2202,7 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
             {disponibles.map((p) => (
               <Tarjeta key={p.id} className="p-4 cursor-pointer group" onClick={() => añadir(p)}>
                 <div className="flex items-start justify-between mb-2">
-                  <Avatar nombre={p.nombre} />
+                  <MiniaturaProducto producto={p} size={56} />
                   <div className="w-6 h-6 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity" style={{ background: PRIMARY }}>
                     <Plus size={13} color="white" strokeWidth={2.5} />
                   </div>
