@@ -3,7 +3,7 @@ import { initializeApp, deleteApp } from "firebase/app";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
 import {
   getFirestore, collection, doc, setDoc, getDoc, addDoc, deleteDoc, updateDoc,
-  onSnapshot, serverTimestamp, query, orderBy, Timestamp, runTransaction, increment, writeBatch,
+  onSnapshot, serverTimestamp, query, orderBy, Timestamp, runTransaction, increment, writeBatch, arrayUnion,
 } from "firebase/firestore";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
@@ -18,7 +18,7 @@ import { BookOpen,
   Minus, Trash, Receipt, AlertTriangle,
   GraduationCap, Wrench, Wallet, Home, Banknote, Lock, Unlock,
   Mail, UserPlus, Shield, Loader2, Settings2, AlertOctagon, ClipboardCheck,
-  Globe, ImagePlus, Star, Contact, Upload, Download, Search, RotateCcw, Printer, MessageCircle,
+  Globe, ImagePlus, Star, Contact, Upload, Download, Search, RotateCcw, Printer, MessageCircle, Gift,
 } from "lucide-react";
 
 // ─── Firebase Config ───────────────────────────────────────────────
@@ -110,6 +110,21 @@ const IVA_DEFECTO = 21;
 const METODOS_PAGO = ["Efectivo", "Tarjeta", "Bizum", "Transferencia", "Bono/Socio"];
 // Venta fiada: se deja a deber en la ficha del cliente y se cobra más tarde.
 const PENDIENTE_PAGO = "Pendiente de pago";
+// ─── Bonos regalo (colección proshop_bonos) ──────────────────────────
+// Bono nominativo: pertenece a un cliente y solo se usa en sus compras.
+// Al pagar con él se descuenta su saldo. No es dinero que entre en caja.
+const METODO_BONO = "Bono regalo";
+const COL_BONOS = "proshop_bonos";
+// Formas de pago de una venta. Las ventas antiguas (sin "pagos") tienen una sola.
+const pagosDe = (v) => (Array.isArray(v?.pagos) && v.pagos.length ? v.pagos : [{ metodo: v?.metodoPago, importe: Number(v?.total) || 0 }]);
+const bonoCaducado = (b) => !!b?.fechaCaducidad && b.fechaCaducidad < fechaId();
+const bonoUsable = (b) => !!b && b.activo !== false && (Number(b.saldo) || 0) > 0.004 && !bonoCaducado(b);
+function estadoBono(b) {
+  if (b.activo === false) return { label: "Desactivado", tone: "neutral" };
+  if (bonoCaducado(b)) return { label: "Caducado", tone: "rojo" };
+  if ((Number(b.saldo) || 0) <= 0.004) return { label: "Agotado", tone: "neutral" };
+  return { label: "Activo", tone: "verde" };
+}
 
 // ─── Utilidades ─────────────────────────────────────────────────────
 function cx(...args) { return args.filter(Boolean).join(" "); }
@@ -589,6 +604,7 @@ const NAV_GROUPS = [
     { id: "historial", label: "Historial de ventas", Icon: Receipt },
     { id: "pendientes", label: "Pendientes de pago", Icon: Wallet },
     { id: "clientes", label: "Clientes", Icon: Contact },
+    { id: "bonos", label: "Bonos regalo", Icon: Gift, soloSuper: true },
     { id: "fichajes", label: "Fichajes", Icon: Clock },
   ]},
   { label: "Tienda online", items: [
@@ -1105,14 +1121,14 @@ function Caja({ caja, ventas, empleados }) {
   const cobrosHoy = ventas.datos.filter((v) => !v.pendiente && v.metodoPago !== PENDIENTE_PAGO && esHoy(v.pagadoEn || v.creadoEn));
   const pendientesHoy = ventasHoy.filter((v) => v.pendiente);
   const totalPendienteHoy = pendientesHoy.reduce((s, v) => s + (v.total || 0), 0);
-  const porMetodo = (metodo) => cobrosHoy.filter((v) => v.metodoPago === metodo).reduce((s, v) => s + (v.total || 0), 0);
+  const porMetodo = (metodo) => cobrosHoy.reduce((s, v) => s + pagosDe(v).filter((p) => p.metodo === metodo).reduce((a, p) => a + (Number(p.importe) || 0), 0), 0);
   const ventasEfectivo = porMetodo("Efectivo");
   const ventasTarjeta = porMetodo("Tarjeta");
   const ventasBono = porMetodo("Bono/Socio");
   const ventasBizum = porMetodo("Bizum");
   const ventasTransferencia = porMetodo("Transferencia");
   // Desglose por forma de pago (incluye cualquier método antiguo que no esté en la lista).
-  const metodosHoy = [...new Set([...METODOS_PAGO, ...cobrosHoy.map((v) => v.metodoPago).filter(Boolean)])];
+  const metodosHoy = [...new Set([...METODOS_PAGO, ...cobrosHoy.flatMap((v) => pagosDe(v).map((p) => p.metodo)).filter(Boolean)])];
   const desglosePago = Object.fromEntries(metodosHoy.map((m) => [m, porMetodo(m)]));
   const totalVentas = cobrosHoy.reduce((s, v) => s + (v.total || 0), 0);
   const efectivoEsperado = (cajaHoy?.fondoInicial || 0) + ventasEfectivo;
@@ -1538,6 +1554,14 @@ function emisorHTML(f) {
   return `<b>${escH(f.titular)}</b><br>NIF ${escH(f.nif || "—")}<br>${escH(f.direccion)}${f.direccion ? "<br>" : ""}${escH([f.cp, f.ciudad].filter(Boolean).join(" "))}${f.telefono ? "<br>Tel. " + escH(f.telefono) : ""}`;
 }
 const esDevolucion = (v) => v?.tipoDoc === "devolucion";
+// Líneas de forma de pago del ticket: una o varias (pago fraccionado / bono regalo).
+const etiquetaPago = (p) => (p.metodo === METODO_BONO ? `Bono regalo${p.bonoNombre ? " «" + p.bonoNombre + "»" : ""}` : nombreMetodo(p.metodo));
+function pagosTicketHTML(v) {
+  const tit = esDevolucion(v) ? "Devuelto en" : "Forma de pago";
+  const ps = Array.isArray(v.pagos) ? v.pagos : [];
+  if (ps.length <= 1 && !ps.some((p) => p.metodo === METODO_BONO)) return `<div>${tit}: ${escH(v.metodoPago)}</div>`;
+  return `<div>${tit}:</div><table>${ps.map((p) => `<tr><td>${escH(etiquetaPago(p))}</td><td class="n">${eurH(p.importe)}</td></tr>${p.metodo === METODO_BONO && p.saldoDespues != null ? `<tr><td colspan="2"><small>Saldo restante del bono: ${eurH(p.saldoDespues)}</small></td></tr>` : ""}`).join("")}</table>`;
+}
 // Ahorro total de un ticket: ofertas de campaña + ajustes manuales en caja.
 const ahorroTicket = (v) => (v.items || []).reduce((s, it) => s + (Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0), 0);
 function htmlTicket(v, f) {
@@ -1559,7 +1583,7 @@ function htmlTicket(v, f) {
   <table><tr><td><b>Ud</b></td><td><b>Artículo</b></td><td class="n"><b>Importe</b></td></tr>${lineas}</table><hr>
   ${ahorroTicket(v) > 0.004 ? `<table><tr><td>Descuentos aplicados</td><td class="n">-${eurH(ahorroTicket(v))}</td></tr></table>` : ""}<table><tr class="tot"><td>TOTAL</td><td class="n">${eurH(v.total)}</td></tr></table><div style="font-size:12px">IVA incluido</div><hr>
   <table><tr><td><b>Tipo</b></td><td class="n"><b>Base</b></td><td class="n"><b>Cuota</b></td></tr>${iva}</table><hr>
-  <div>${esDevolucion(v) ? "Devuelto en" : "Forma de pago"}: ${escH(v.metodoPago)}</div><div>Le atendió: ${escH(v.empleadoNombre || "—")}</div>
+  ${pagosTicketHTML(v)}<div>Le atendió: ${escH(v.empleadoNombre || "—")}</div>
   ${v.devoluciones?.length ? `<hr><div class="c">Con devolución: ${v.devoluciones.map((x) => escH(x.numeroTicket)).join(", ")}</div>` : ""}
   ${v.factura ? `<hr><div class="c"><b>Sustituida por la factura ${escH(v.factura.numero)}</b></div>` : ""}
   <hr><div class="c" style="font-size:12px">${escH(f.pie)}${f.web ? "<br>" + escH(f.web) : ""}</div></body></html>`;
@@ -1594,7 +1618,7 @@ function textoTicket(v, f) {
   const d = fechaVenta(v);
   return `${f.nombreComercial} · ${esDevolucion(v) ? "Devolución (rectificativa)" : "Factura simplificada"} ${v.numeroTicket}${esDevolucion(v) && v.devolucionDe ? " · rectifica al " + v.devolucionDe.numeroTicket : ""}\n${d.toLocaleString("es-ES")}\n\n` +
     (v.items || []).map((it) => `${it.cantidad} x ${it.nombre}  ${eurH(it.subtotal)}`).join("\n") +
-    `\n\nTOTAL: ${eurH(v.total)} (IVA incluido)\nPago: ${v.metodoPago}\n\n${f.pie}`;
+    `\n\nTOTAL: ${eurH(v.total)} (IVA incluido)\nPago: ${(v.pagos?.length > 1 || v.pagos?.some((p) => p.metodo === METODO_BONO)) ? v.pagos.map((p) => `${etiquetaPago(p)} ${eurH(p.importe)}`).join(" + ") : v.metodoPago}\n\n${f.pie}`;
 }
 
 // Impresión directa del ticket (sin abrir ventana nueva), con un iframe oculto.
@@ -1613,7 +1637,6 @@ function imprimirTicketDirecto(venta, fiscal) {
   document.body.appendChild(fr);
 }
 
-// Botonera de documentos de una venta (ticket, enviar, convertir a factura)
 // Envío del ticket por email: lo manda el servidor (función enviarTicketProshop,
 // repo golf-functions) desde no-responder@golfb.es, sin abrir ningún programa.
 const enviarTicketEmailServidor = (ventaId, email) => httpsCallable(getFunctions(app), "enviarTicketProshop")({ ventaId, email });
@@ -1623,6 +1646,40 @@ function telefonoWhatsApp(t) {
   if (d.startsWith("+")) d = d.slice(1); else if (d.startsWith("00")) d = d.slice(2);
   if (/^[6789]\d{8}$/.test(d)) d = "34" + d;
   return /^\d{10,15}$/.test(d) ? d : "";
+}
+
+// Da el nº de ticket y, en la MISMA transacción, descuenta el saldo de los bonos
+// usados. Si un bono no tiene saldo o no es válido, no se cobra nada.
+// usos: [{ bonoId, importe }] (un elemento por bono). Devuelve { numero, saldos }.
+async function numerarTicketYUsarBonos(usos, fecha, empleadoNombre) {
+  const anio = fecha.getFullYear();
+  const serie = serieDoc("ticket", anio);
+  const refC = contadorRef(serie, anio);
+  return runTransaction(db, async (tx) => {
+    const sC = await tx.get(refC);
+    const leidos = [];
+    for (const u of usos) { const ref = docClub(COL_BONOS, u.bonoId); leidos.push([ref, await tx.get(ref), u]); }
+    const sig = (sC.exists() ? Number(sC.data().ultimo) || 0 : 0) + 1;
+    const numero = formatoNumeroDoc(serie, sig, anio);
+    const saldos = {};
+    for (const [ref, snap, u] of leidos) {
+      if (!snap.exists()) throw new Error("El bono regalo ya no existe.");
+      const b = snap.data();
+      if (!bonoUsable(b)) throw new Error(`El bono «${b.nombre || ""}» no se puede usar (caducado, agotado o desactivado).`);
+      const saldo = Number(b.saldo) || 0;
+      if (u.importe > saldo + 0.004) throw new Error(`Saldo insuficiente en el bono «${b.nombre || ""}»: le quedan ${euros(saldo)}.`);
+      saldos[u.bonoId] = r2(saldo - u.importe);
+      tx.update(ref, { saldo: saldos[u.bonoId], actualizadoEn: serverTimestamp(),
+        movimientos: arrayUnion({ tipo: "uso", importe: r2(u.importe), numeroTicket: numero, fecha: new Date().toISOString(), empleado: empleadoNombre || "" }) });
+    }
+    tx.set(refC, { ultimo: sig, serie, anio, actualizadoEn: serverTimestamp() }, { merge: true });
+    return { numero, saldos };
+  });
+}
+// Devuelve importe a un bono (devoluciones de ventas pagadas con bono).
+async function devolverABono(bonoId, importe, numero) {
+  await updateDoc(docClub(COL_BONOS, bonoId), { saldo: increment(r2(importe)), actualizadoEn: serverTimestamp(),
+    movimientos: arrayUnion({ tipo: "devolucion", importe: r2(importe), numeroTicket: numero, fecha: new Date().toISOString() }) });
 }
 
 // Botonera de documentos de una venta (imprimir, ver, email, WhatsApp, factura)
@@ -1843,12 +1900,15 @@ function AjustesCaja({ lineas, ajustes, ajustar, dtoTicket, setDtoTicket, descue
   );
 }
 
-function TPV({ productos, empleados, clientes, ofertas }) {
+function TPV({ productos, empleados, clientes, ofertas, bonos }) {
   const fiscal = useDatosFiscales();
   const [ultimaVenta, setUltimaVenta] = useState(null);
   const [carrito, setCarrito] = useState([]); // [{producto, cantidad}]
   const [empleadoId, setEmpleadoId] = useState(empleados.datos[0]?.id || "");
-  const [metodoPago, setMetodoPago] = useState(METODOS_PAGO[0]);
+  // Formas de pago: la primera se queda con lo que falte; las demás llevan importe. sel = método o "bono:<id>".
+  const FORMAS_INICIO = [{ sel: METODOS_PAGO[0], importe: "" }];
+  const [formas, setFormas] = useState(FORMAS_INICIO);
+  const metodoPago = formas[0].sel;
   const [busqueda, setBusqueda] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [cliente, setCliente] = useState(null);
@@ -1876,7 +1936,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
   // Deja la caja lista para la siguiente venta: ticket vacío y buscador con el cursor.
   function nuevaVenta() {
     setUltimaVenta(null); setCarrito([]); setCliente(null); setNotas(""); setBusqueda("");
-    setMetodoPago(METODOS_PAGO[0]); quitarAjustes(); setPestana("ticket");
+    setFormas(FORMAS_INICIO); quitarAjustes(); setPestana("ticket");
     setTimeout(() => document.getElementById("tpv-buscar")?.focus(), 50);
   }
   function ajustar(id, cambios) { setAjustes((a) => ({ ...a, [id]: { dtoTipo: "porcentaje", ...a[id], ...cambios } })); }
@@ -1894,19 +1954,60 @@ function TPV({ productos, empleados, clientes, ofertas }) {
   const cuotaIVATotal = lineas.reduce((s, l) => s + l.cuotaIVA, 0);
   const total = baseImponibleTotal + cuotaIVATotal;
 
+  // Bonos regalo que puede usar el cliente elegido.
+  const bonosCliente = cliente ? (bonos?.datos || []).filter((b) => b.clienteId === cliente.id && bonoUsable(b)) : [];
+  const bonoDeSel = (sel) => (String(sel).startsWith("bono:") ? (bonos?.datos || []).find((b) => b.id === sel.slice(5)) : null);
+  const aNum = (x) => r2(parseFloat(String(x ?? "").replace(",", ".")) || 0);
+  const extras = formas.slice(1).map((f) => ({ sel: f.sel, imp: aNum(f.importe) }));
+  const resto = r2(total - extras.reduce((a, f) => a + f.imp, 0));
+  const pagosCalc = [{ sel: formas[0].sel, imp: resto }, ...extras];
+  const esPendiente = formas.length === 1 && metodoPago === PENDIENTE_PAGO;
+  function nombreSel(sel) {
+    const b = bonoDeSel(sel);
+    return b ? `Bono «${b.nombre}»` : sel === PENDIENTE_PAGO ? PENDIENTE_PAGO : nombreMetodo(sel);
+  }
+  const errorPago = (() => {
+    if (lineas.length === 0) return "";
+    if (esPendiente) return cliente ? "" : "Para dejar una venta pendiente de pago, elige primero el cliente.";
+    if (extras.some((f) => f.imp <= 0)) return "Pon el importe de cada forma de pago.";
+    if (resto < 0) return "Los importes suman más que el total de la venta.";
+    if (formas.length > 1 && resto <= 0) return `La primera forma de pago (${nombreSel(formas[0].sel)}) se queda sin importe: quítala o baja los otros importes.`;
+    const porBono = {};
+    for (const f of pagosCalc) {
+      if (!String(f.sel).startsWith("bono:")) continue;
+      const b = bonoDeSel(f.sel);
+      if (!b || !cliente || b.clienteId !== cliente.id || !bonoUsable(b)) return "El bono elegido no es válido para este cliente.";
+      porBono[b.id] = (porBono[b.id] || 0) + f.imp;
+      if (porBono[b.id] > (Number(b.saldo) || 0) + 0.004) return `El bono «${b.nombre}» solo tiene ${euros(b.saldo)} de saldo.`;
+    }
+    return "";
+  })();
+  const cambiarForma = (i, cambios) => setFormas((fs) => fs.map((f, j) => (j === i ? { ...f, ...cambios } : f)));
+
   async function cobrar() {
     if (lineas.length === 0 || guardando) return;
-    if (metodoPago === PENDIENTE_PAGO && !cliente) { alert("Para dejar una venta pendiente de pago, elige primero el cliente."); return; }
+    if (errorPago) { alert(errorPago); return; }
     setGuardando(true);
     const empleado = empleados.datos.find((e) => e.id === empleadoId);
-    let numeroTicket;
-    try { numeroTicket = await siguienteNumeroDoc("ticket", new Date()); }
-    catch (e) { alert("No se pudo obtener el número de ticket. Revisa la conexión y vuelve a cobrar."); setGuardando(false); return; }
+    // Usos de bono agrupados por bono.
+    const usos = Object.values(pagosCalc.reduce((m, f) => {
+      const b = esPendiente ? null : bonoDeSel(f.sel);
+      if (b) (m[b.id] = m[b.id] || { bonoId: b.id, importe: 0 }).importe = r2(m[b.id].importe + f.imp);
+      return m;
+    }, {}));
+    let numeroTicket, saldos = {};
+    try { ({ numero: numeroTicket, saldos } = await numerarTicketYUsarBonos(usos, new Date(), empleado?.nombre)); }
+    catch (e) { alert(String(e?.message || "").includes("bono") ? e.message : "No se pudo obtener el número de ticket. Revisa la conexión y vuelve a cobrar."); setGuardando(false); return; }
+    const pagos = esPendiente ? null : pagosCalc.map((f) => {
+      const b = bonoDeSel(f.sel);
+      return b ? { metodo: METODO_BONO, importe: f.imp, bonoId: b.id, bonoNombre: b.nombre || "", saldoDespues: saldos[b.id] ?? null } : { metodo: f.sel, importe: f.imp };
+    });
     const datosVenta = {
       numeroTicket, tipoDoc: "factura_simplificada",
       empleadoId, empleadoNombre: empleado?.nombre || "—",
-      metodoPago,
-      ...(metodoPago === PENDIENTE_PAGO ? { pendiente: true } : {}),
+      metodoPago: esPendiente ? PENDIENTE_PAGO : [...new Set(pagos.map((p) => p.metodo))].join(" + "),
+      ...(pagos ? { pagos } : {}),
+      ...(esPendiente ? { pendiente: true } : {}),
       ...(cliente ? { clienteId: cliente.id, clienteNombre: cliente.nombre || "", numeroSocio: cliente.numeroSocio || "" } : {}),
       baseImponibleTotal, cuotaIVATotal, total,
       ...(notas.trim() ? { notas: notas.trim() } : {}),
@@ -1939,6 +2040,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
     setCarrito([]);
     setCliente(null);
     setNotas("");
+    setFormas(FORMAS_INICIO);
     quitarAjustes();
     setPestana("ticket");
     setGuardando(false);
@@ -2036,13 +2138,39 @@ function TPV({ productos, empleados, clientes, ofertas }) {
           <Field label="Observaciones (opcional)">
             <textarea rows={2} className={inputCls} placeholder="Ej.: encargo, cambio de talla, pagado a medias…" value={notas} onChange={(e) => setNotas(e.target.value)} />
           </Field>
-          <Field label="Método de pago">
-            <select className={inputCls} value={metodoPago} onChange={(e) => setMetodoPago(e.target.value)}>
-              {METODOS_PAGO.map((m) => <option key={m}>{m}</option>)}
-              <option value={PENDIENTE_PAGO}>{PENDIENTE_PAGO} (fiado al cliente)</option>
-            </select>
-            {metodoPago === PENDIENTE_PAGO && <p className={cx("text-xs mt-1.5", cliente ? "text-[#92400E]" : "text-[#C64B3F]")}>{cliente ? `Quedará a deber en la ficha de ${cliente.nombre || "este cliente"}.` : "Elige un cliente: la venta se apunta en su ficha."}</p>}
-          </Field>
+          {bonosCliente.length > 0 && (
+            <div className="-mt-1 mb-3.5 rounded-xl border border-[#F5D9A8] bg-[#FFF8EB] px-3.5 py-2.5 text-xs text-[#8A5A00] space-y-0.5">
+              {bonosCliente.map((b) => <p key={b.id} className="flex items-center gap-1.5"><Gift size={13} /> Bono «{b.nombre}»: <b>{euros(b.saldo)}</b> disponibles</p>)}
+            </div>
+          )}
+          <div className="mb-3.5">
+            <span className="block text-[13px] font-medium text-[#111827] mb-1.5">{formas.length > 1 ? "Formas de pago" : "Método de pago"}</span>
+            <div className="space-y-2">
+              {formas.map((f, i) => (
+                <div key={i} className="flex gap-2 items-center">
+                  <select className={inputCls} value={f.sel} onChange={(e) => cambiarForma(i, { sel: e.target.value })}>
+                    {METODOS_PAGO.map((m) => <option key={m} value={m}>{nombreMetodo(m)}</option>)}
+                    {bonosCliente.map((b) => <option key={b.id} value={"bono:" + b.id}>🎁 Bono «{b.nombre}» ({euros(b.saldo)})</option>)}
+                    {f.sel.startsWith("bono:") && !bonosCliente.some((b) => "bono:" + b.id === f.sel) && <option value={f.sel}>Bono (no disponible)</option>}
+                    {i === 0 && formas.length === 1 && <option value={PENDIENTE_PAGO}>{PENDIENTE_PAGO} (fiado al cliente)</option>}
+                  </select>
+                  {formas.length > 1 && (i === 0
+                    ? <span className="w-28 flex-shrink-0 text-right text-sm font-semibold text-[#111827]" title="Lo que falta hasta el total">{euros(Math.max(0, resto))}</span>
+                    : <input type="text" inputMode="decimal" placeholder="0,00" className={cx(inputCls, "w-28 flex-shrink-0 text-right")} value={f.importe} onChange={(e) => cambiarForma(i, { importe: e.target.value })} />)}
+                  {i > 0 && <button onClick={() => setFormas((fs) => fs.filter((_, j) => j !== i))} title="Quitar" className="p-1.5 rounded-md text-[#4B5563] hover:text-[#E2685C] hover:bg-[#E2685C29] flex-shrink-0"><X size={15} /></button>}
+                </div>
+              ))}
+            </div>
+            {!esPendiente && (
+              <button onClick={() => setFormas((fs) => [...fs, { sel: bonosCliente.length && !fs.some((x) => x.sel.startsWith("bono:")) ? "bono:" + bonosCliente[0].id : METODOS_PAGO[1], importe: "" }])}
+                className="mt-2 flex items-center gap-1.5 text-xs font-medium hover:underline" style={{ color: PRIMARY }}>
+                <Plus size={13} /> {formas.length > 1 ? "Añadir otra forma de pago" : "Dividir el pago (varias formas de pago)"}
+              </button>
+            )}
+            {formas.length > 1 && !errorPago && <p className="text-xs text-[#4B5563] mt-1.5">La primera forma de pago se queda con lo que falta hasta el total.</p>}
+            {esPendiente && <p className={cx("text-xs mt-1.5", cliente ? "text-[#92400E]" : "text-[#C64B3F]")}>{cliente ? `Quedará a deber en la ficha de ${cliente.nombre || "este cliente"}.` : "Elige un cliente: la venta se apunta en su ficha."}</p>}
+            {errorPago && !esPendiente && <p className="text-xs mt-1.5 text-[#C64B3F]">{errorPago}</p>}
+          </div>
 
           <div className="rounded-xl p-3.5 mt-3 space-y-1" style={{ background: "#F0F1F3" }}>
             <div className="flex justify-between text-xs text-[#4B5563]"><span>Base imponible</span><span>{euros(baseImponibleTotal)}</span></div>
@@ -2052,7 +2180,7 @@ function TPV({ productos, empleados, clientes, ofertas }) {
           </div>
 
           <div className="mt-4">
-            <BotonPrimario icon={Receipt} onClick={cobrar} disabled={lineas.length === 0 || guardando}>{guardando ? "Guardando…" : metodoPago === PENDIENTE_PAGO ? "Guardar como pendiente de pago" : "Cobrar y guardar ticket"}</BotonPrimario>
+            <BotonPrimario icon={Receipt} onClick={cobrar} disabled={lineas.length === 0 || guardando || (!!errorPago && !esPendiente)}>{guardando ? "Guardando…" : metodoPago === PENDIENTE_PAGO ? "Guardar como pendiente de pago" : "Cobrar y guardar ticket"}</BotonPrimario>
           </div>
         </Tarjeta>
       </div>
@@ -2137,6 +2265,132 @@ function VentasPendientes({ ventas }) {
   );
 }
 
+// ════════════════════════════════════════════════════════════════════
+// BONOS REGALO — solo superadmin los crea y gestiona.
+// Cada bono es nominativo (de un cliente), con nombre, importe, saldo y
+// caducidad opcional. Se usa como forma de pago en el TPV.
+// ════════════════════════════════════════════════════════════════════
+function codigoBono() {
+  const L = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  return "BR-" + Array.from({ length: 6 }, () => L[Math.floor(Math.random() * L.length)]).join("");
+}
+function ModalNuevoBono({ open, onClose, clientes }) {
+  const vacio = { nombre: "", importe: "", fechaCaducidad: "", notas: "" };
+  const [f, setF] = useState(vacio);
+  const [cliente, setCliente] = useState(null);
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => { if (open) { setF(vacio); setCliente(null); setGuardando(false); } }, [open]);
+  if (!open) return null;
+  async function guardar() {
+    const importe = r2(parseFloat(String(f.importe).replace(",", ".")) || 0);
+    if (!cliente) { alert("Elige el cliente al que se le regala el bono."); return; }
+    if (!f.nombre.trim()) { alert("Ponle un nombre al bono (p. ej. «Regalo de Navidad»)."); return; }
+    if (importe <= 0) { alert("Indica el importe del bono."); return; }
+    if (f.fechaCaducidad && f.fechaCaducidad < fechaId()) { alert("La fecha de caducidad ya ha pasado."); return; }
+    setGuardando(true);
+    try {
+      await crearDoc(COL_BONOS, {
+        codigo: codigoBono(), nombre: f.nombre.trim(),
+        clienteId: cliente.id, clienteNombre: cliente.nombre || "", numeroSocio: cliente.numeroSocio || "",
+        importeInicial: importe, saldo: importe,
+        fechaCaducidad: f.fechaCaducidad || "", notas: f.notas.trim(), activo: true,
+        movimientos: [{ tipo: "alta", importe, fecha: new Date().toISOString() }],
+      });
+      onClose();
+    } catch (e) { alert("No se pudo crear el bono: " + (e?.message || e)); setGuardando(false); }
+  }
+  return (
+    <Modal open={open} onClose={onClose} title="Nuevo bono regalo">
+      <Field label="Cliente *"><SelectorCliente clientes={clientes} value={cliente} onChange={setCliente} /></Field>
+      <Field label="Nombre del bono *"><input className={inputCls} placeholder="Ej.: Regalo de Navidad, Premio torneo…" value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} /></Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Importe (€) *"><input className={inputCls} inputMode="decimal" placeholder="50,00" value={f.importe} onChange={(e) => setF({ ...f, importe: e.target.value })} /></Field>
+        <Field label="Caduca el (opcional)"><input type="date" className={inputCls} value={f.fechaCaducidad} onChange={(e) => setF({ ...f, fechaCaducidad: e.target.value })} /></Field>
+      </div>
+      <Field label="Notas (opcional)"><input className={inputCls} placeholder="Motivo, quién lo regala…" value={f.notas} onChange={(e) => setF({ ...f, notas: e.target.value })} /></Field>
+      <p className="text-xs text-[#4B5563] mb-4">Solo este cliente podrá usarlo como forma de pago en el TPV, hasta agotar el saldo.</p>
+      <BotonPrimario icon={Gift} onClick={guardar} disabled={guardando}>{guardando ? "Creando…" : "Crear bono"}</BotonPrimario>
+    </Modal>
+  );
+}
+function BonosRegalo({ bonos, clientes }) {
+  const [nuevo, setNuevo] = useState(false);
+  const [abiertoId, setAbiertoId] = useState(null);
+  const [filtro, setFiltro] = useState("");
+  const [ver, setVer] = useState("activos");
+  const abierto = abiertoId && bonos.datos.find((b) => b.id === abiertoId);
+  const t = normTxt(filtro);
+  const lista = bonos.datos.filter((b) => (ver === "todos" || bonoUsable(b)) && (!t || normTxt(b.clienteNombre).includes(t) || normTxt(b.nombre).includes(t) || normTxt(b.codigo).includes(t) || normTxt(b.numeroSocio).includes(t)));
+  const activos = bonos.datos.filter(bonoUsable);
+  const saldoVivo = activos.reduce((s, b) => s + (Number(b.saldo) || 0), 0);
+  return (
+    <div>
+      <Cabecera titulo="Bonos regalo" subtitulo="Saldo regalado a clientes concretos, que pueden usar como forma de pago.">
+        <BotonPrimario icon={Plus} onClick={() => setNuevo(true)}>Nuevo bono</BotonPrimario>
+      </Cabecera>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-5">
+        <TarjetaStat titulo="Bonos activos" valor={activos.length} Icon={Gift} />
+        <TarjetaStat titulo="Saldo pendiente de usar" valor={euros(saldoVivo)} Icon={Wallet} />
+      </div>
+      <div className="flex flex-wrap items-center gap-3 mb-4">
+        <div className="relative flex-1 min-w-[220px]">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+          <input className={cx(inputCls, "pl-9")} placeholder="Buscar por cliente, nombre del bono o código" value={filtro} onChange={(e) => setFiltro(e.target.value)} />
+        </div>
+        <select className={cx(inputCls, "w-auto")} value={ver} onChange={(e) => setVer(e.target.value)}>
+          <option value="activos">Solo con saldo</option>
+          <option value="todos">Todos (también agotados y caducados)</option>
+        </select>
+      </div>
+      <Tarjeta className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-left">
+            <tr className="border-b border-[#E5E7EB]">
+              {["Bono", "Cliente", "Importe", "Saldo", "Caduca", "Estado"].map((h) => <th key={h} className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">{h}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {lista.map((b) => {
+              const e = estadoBono(b);
+              return (
+                <tr key={b.id} className="border-b border-[#F0F1F3] last:border-0 hover:bg-[#F3F4F6] cursor-pointer" onClick={() => setAbiertoId(b.id)}>
+                  <td className="px-5 py-3"><p className="font-medium text-[#111827]">{b.nombre}</p><p className="text-xs text-[#4B5563]">{b.codigo}</p></td>
+                  <td className="px-5 py-3"><p className="text-[#111827]">{b.clienteNombre}</p>{b.numeroSocio && <p className="text-xs text-[#4B5563]">Socio {b.numeroSocio}</p>}</td>
+                  <td className="px-5 py-3 text-[#4B5563]">{euros(b.importeInicial)}</td>
+                  <td className="px-5 py-3 font-semibold" style={{ color: PRIMARY }}>{euros(b.saldo)}</td>
+                  <td className="px-5 py-3 text-[#4B5563]">{b.fechaCaducidad ? fechaCorta(b.fechaCaducidad) : "—"}</td>
+                  <td className="px-5 py-3"><Badge tone={e.tone}>{e.label}</Badge></td>
+                </tr>
+              );
+            })}
+            {lista.length === 0 && <tr><td colSpan={6} className="px-5 py-8 text-center text-[#4B5563]">{bonos.datos.length ? "Ningún bono coincide." : "Todavía no hay bonos regalo. Crea el primero con «Nuevo bono»."}</td></tr>}
+          </tbody>
+        </table>
+      </Tarjeta>
+      <ModalNuevoBono open={nuevo} onClose={() => setNuevo(false)} clientes={clientes} />
+      <Modal open={!!abierto} onClose={() => setAbiertoId(null)} title={abierto ? `Bono «${abierto.nombre}»` : ""}>
+        {abierto && (
+          <div className="text-sm">
+            <p className="text-[#4B5563] mb-1">Código <b className="text-[#111827]">{abierto.codigo}</b> · Cliente <b className="text-[#111827]">{abierto.clienteNombre}</b></p>
+            <p className="text-[#4B5563] mb-3">Importe {euros(abierto.importeInicial)} · Saldo <b style={{ color: PRIMARY }}>{euros(abierto.saldo)}</b>{abierto.fechaCaducidad ? ` · Caduca el ${fechaCorta(abierto.fechaCaducidad)}` : " · Sin caducidad"}</p>
+            {abierto.notas && <p className="text-[#4B5563] mb-3">Notas: {abierto.notas}</p>}
+            <p className="text-[13px] font-medium text-[#111827] mb-2">Movimientos</p>
+            <div className="space-y-1.5 mb-4 max-h-64 overflow-y-auto">
+              {[...(abierto.movimientos || [])].reverse().map((m, i) => (
+                <div key={i} className="flex justify-between gap-2 border-b border-[#F0F1F3] pb-1.5 last:border-0">
+                  <span className="text-[#111827]">{m.tipo === "alta" ? "Alta del bono" : m.tipo === "uso" ? `Compra ${m.numeroTicket || ""}` : m.tipo === "devolucion" ? `Devolución ${m.numeroTicket || ""}` : "Ajuste"}<span className="text-xs text-[#4B5563]"> · {m.fecha ? new Date(m.fecha).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : ""}</span></span>
+                  <span className={cx("font-medium whitespace-nowrap", m.tipo === "uso" ? "text-[#C64B3F]" : "text-[#2E7D4F]")}>{m.tipo === "uso" ? "-" : "+"}{euros(m.importe)}</span>
+                </div>
+              ))}
+            </div>
+            <BotonSecundario onClick={() => actualizarDoc(COL_BONOS, abierto.id, { activo: abierto.activo === false })}>{abierto.activo === false ? "Volver a activar" : "Desactivar bono"}</BotonSecundario>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
+
 // Observaciones de una venta ya cobrada: se pueden ver y corregir desde el historial.
 function NotasVenta({ venta }) {
   const [texto, setTexto] = useState(venta.notas || "");
@@ -2171,6 +2425,19 @@ const udsDevueltas = (v, i) => Number(v.unidadesDevueltas?.[i]) || 0;
 const udsPorDevolver = (v, i) => Math.max(0, (Number(v.items?.[i]?.cantidad) || 0) - udsDevueltas(v, i));
 const ventaDevolvible = (v) => !esDevolucion(v) && (v.items || []).some((_, i) => udsPorDevolver(v, i) > 0);
 
+// Venta pagada con varias formas o con bono: la devolución puede repartirse igual.
+const IGUAL_QUE_SE_PAGO = "__igual__";
+const pagoCompuesto = (v) => Array.isArray(v?.pagos) && (v.pagos.length > 1 || v.pagos.some((p) => p.metodo === METODO_BONO));
+// Reparte el importe devuelto en las mismas formas de pago y proporción que la venta.
+function repartirDevolucion(venta, totalDev) {
+  const ps = pagosDe(venta), tot = ps.reduce((a, p) => a + (Number(p.importe) || 0), 0) || 1;
+  let acumulado = 0;
+  return ps.map((p, i) => {
+    const imp = i === ps.length - 1 ? r2(totalDev - acumulado) : r2(totalDev * (Number(p.importe) || 0) / tot);
+    acumulado = r2(acumulado + imp);
+    return { metodo: p.metodo, importe: imp, ...(p.bonoId ? { bonoId: p.bonoId, bonoNombre: p.bonoNombre || "" } : {}) };
+  }).filter((p) => Math.abs(p.importe) > 0.004);
+}
 function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
   const esPendiente = !!venta?.pendiente;
   const [uds, setUds] = useState([]);
@@ -2181,7 +2448,7 @@ function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
   useEffect(() => {
     if (!open || !venta) return;
     setUds((venta.items || []).map((_, i) => udsPorDevolver(venta, i)));
-    setMetodo(METODOS_PAGO.includes(venta.metodoPago) ? venta.metodoPago : METODOS_PAGO[0]);
+    setMetodo(pagoCompuesto(venta) ? IGUAL_QUE_SE_PAGO : METODOS_PAGO.includes(venta.metodoPago) ? venta.metodoPago : METODOS_PAGO[0]);
     setMotivo(""); setGuardando(false);
     setEmpleadoId(empleados?.datos?.[0]?.id || "");
   }, [open, venta?.id]);
@@ -2199,7 +2466,8 @@ function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
     if (lineas.length === 0) { alert("Marca al menos una unidad para devolver."); return; }
     if (esPendiente && !todo) { alert("Esta venta está pendiente de pago: solo se puede anular entera."); return; }
     if (!motivo.trim()) { alert("Indica el motivo (p. ej. «error al cobrar» o «devolución del cliente»)."); return; }
-    const textoMetodo = esPendiente ? "se quitará lo que debe el cliente" : `se devuelven ${euros(totalDev)} en ${nombreMetodo(metodo)}`;
+    const reparto = metodo === IGUAL_QUE_SE_PAGO ? repartirDevolucion(venta, totalDev) : [{ metodo, importe: r2(totalDev) }];
+    const textoMetodo = esPendiente ? "se quitará lo que debe el cliente" : `se devuelven ${reparto.map((p) => `${euros(p.importe)} en ${etiquetaPago(p)}`).join(" y ")}${reparto.some((p) => p.bonoId) ? " (lo del bono vuelve a su saldo)" : ""}`;
     if (!confirm(`¿${todo && !venta.devoluciones?.length ? "Anular" : "Registrar devolución de"} la venta ${venta.numeroTicket}?\n\n${lineas.map((l) => `${l.q}× ${l.it.nombre}`).join("\n")}\n\nSe emite un ticket de devolución, el stock vuelve a la tienda y ${textoMetodo}.`)) return;
     setGuardando(true);
     try {
@@ -2212,7 +2480,8 @@ function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
         devolucionDe: { id: venta.id, numeroTicket: venta.numeroTicket, ...(venta.factura ? { factura: venta.factura.numero } : {}) },
         motivoDevolucion: motivo.trim(),
         empleadoId: empleadoId || "", empleadoNombre: empleado?.nombre || "—",
-        metodoPago: esPendiente ? PENDIENTE_PAGO : metodo,
+        metodoPago: esPendiente ? PENDIENTE_PAGO : [...new Set(reparto.map((p) => p.metodo))].join(" + "),
+        ...(esPendiente ? {} : { pagos: reparto.map((p) => ({ ...p, importe: -p.importe })) }),
         ...(venta.clienteId ? { clienteId: venta.clienteId, clienteNombre: venta.clienteNombre || "", numeroSocio: venta.numeroSocio || "" } : {}),
         baseImponibleTotal: -base, cuotaIVATotal: -cuota, total: -r2(base + cuota),
         items: lineas.map((l) => ({
@@ -2222,6 +2491,10 @@ function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
         })),
       };
       const ref = await crearDoc("proshop_ventas", datos);
+      if (!esPendiente) for (const p of reparto) if (p.bonoId) {
+        try { await devolverABono(p.bonoId, p.importe, numero); }
+        catch (e) { alert(`La devolución se ha registrado, pero no se pudo devolver el saldo al bono «${p.bonoNombre}». Avisa al administrador.`); }
+      }
       const nuevasUds = items.map((_, i) => udsDevueltas(venta, i) + (lineas.find((l) => l.i === i)?.q || 0));
       const completa = items.every((it, i) => nuevasUds[i] >= (Number(it.cantidad) || 0));
       await actualizarDoc("proshop_ventas", venta.id, {
@@ -2271,8 +2544,10 @@ function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
         ? <p className="text-sm text-[#92400E] bg-[#FFFBEB] border border-[#FDE68A] rounded-xl px-4 py-3 leading-relaxed mb-5">Esta venta estaba pendiente de pago: al anularla, el cliente deja de deberla. No se devuelve dinero.</p>
         : <Field label="Cómo se devuelve el dinero">
             <select className={inputCls} value={metodo} onChange={(e) => setMetodo(e.target.value)}>
+              {pagoCompuesto(venta) && <option value={IGUAL_QUE_SE_PAGO}>Igual que se pagó ({pagosDe(venta).map(etiquetaPago).join(" + ")})</option>}
               {METODOS_PAGO.map((m) => <option key={m} value={m}>{nombreMetodo(m)}</option>)}
             </select>
+            {metodo === IGUAL_QUE_SE_PAGO && totalDev > 0 && <p className="text-xs text-[#4B5563] mt-1.5">{repartirDevolucion(venta, totalDev).map((p) => `${etiquetaPago(p)}: ${euros(p.importe)}`).join(" · ")}{pagosDe(venta).some((p) => p.bonoId) ? ". Lo pagado con bono vuelve a su saldo." : ""}</p>}
           </Field>}
       <Field label="Motivo *">
         <input className={inputCls} placeholder="Ej.: error al cobrar, talla equivocada, producto defectuoso…" value={motivo} onChange={(e) => setMotivo(e.target.value)} />
@@ -2390,6 +2665,11 @@ function HistorialVentas({ ventas, userRole, clientes, empleados }) {
               <div className="flex justify-between text-[#4B5563]"><span>IVA</span><span>{euros(abierta.cuotaIVATotal)}</span></div>
               <div className="flex justify-between font-semibold" style={{ color: PRIMARY }}><span>Total</span><span>{euros(abierta.total)}</span></div>
             </div>
+            {pagoCompuesto(abierta) && (
+              <div className="mt-2 text-xs text-[#4B5563] space-y-0.5">
+                {abierta.pagos.map((p, i) => <div key={i} className="flex justify-between"><span>{etiquetaPago(p)}{p.saldoDespues != null ? ` (quedan ${euros(p.saldoDespues)})` : ""}</span><span>{euros(p.importe)}</span></div>)}
+              </div>
+            )}
             <SaldarPendiente venta={abierta} />
             {abierta.fueFiada && <p className="text-xs text-[#4B5563] mt-2">Se dejó pendiente y se cobró el {fechaCorta(abierta.pagadoEn)}.</p>}
             <NotasVenta venta={abierta} />
@@ -4372,6 +4652,7 @@ export default function App() {
   const inventarios = useColeccion("proshop_inventarios", "fecha", "desc");
   const programasInv = useColeccion("proshop_inventario_prog", "fecha", "asc");
   const clientes = useClientes();
+  const bonos = useColeccion(COL_BONOS, "creadoEn", "desc");
   useInventariosAuto(productos, inventarios, programasInv);
 
   useSemillas(empleados, categorias);
@@ -4379,7 +4660,7 @@ export default function App() {
   const titulos = {
     panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas", pendientes: "Pendientes de pago",
     fichajes: "Fichajes", productos: "Productos", ofertas: "Ofertas", equipo: "Equipo",
-    ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", clientes: "Clientes", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
+    ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", clientes: "Clientes", bonos: "Bonos regalo", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
   };
 
   if (cargandoAuth) return <CargandoAuth />;
@@ -4411,12 +4692,13 @@ export default function App() {
           {vista === "mi_agenda" && userRole === "superadmin" && <MiAgendaVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "mi_tareas" && userRole === "superadmin" && <MisTareasVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "diario" && userRole === "superadmin" && <DiarioVista db={db} F={MI_AGENDA_F} area="Proshop" ink="#1f2a33" soft="#5C6C62" />}
-          {vista === "ventas" && <TPV productos={productos} empleados={empleados} clientes={clientes} ofertas={ofertas} />}
+          {vista === "ventas" && <TPV productos={productos} empleados={empleados} clientes={clientes} ofertas={ofertas} bonos={bonos} />}
           {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} />}
           {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} empleados={empleados} />}
           {vista === "pendientes" && <VentasPendientes ventas={ventas} />}
           {vista === "clientes" && <Clientes clientes={clientes} ventas={ventas} userRole={userRole} />}
           {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb />}
+          {vista === "bonos" && userRole === "superadmin" && <BonosRegalo bonos={bonos} clientes={clientes} />}
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
           {vista === "productos" && <Productos productos={productos} categorias={categorias} />}
           {vista === "ofertas" && <Ofertas ofertas={ofertas} productos={productos} categorias={categorias} />}
