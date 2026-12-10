@@ -604,7 +604,7 @@ const NAV_GROUPS = [
     { id: "historial", label: "Historial de ventas", Icon: Receipt },
     { id: "pendientes", label: "Pendientes de pago", Icon: Wallet },
     { id: "clientes", label: "Clientes", Icon: Contact },
-    { id: "bonos", label: "Bonos regalo", Icon: Gift, soloSuper: true },
+    { id: "bonos", label: "Bonos regalo", Icon: Gift },
     { id: "fichajes", label: "Fichajes", Icon: Clock },
   ]},
   { label: "Tienda online", items: [
@@ -2313,7 +2313,8 @@ function ModalNuevoBono({ open, onClose, clientes }) {
     </Modal>
   );
 }
-function BonosRegalo({ bonos, clientes }) {
+// Todo el equipo ve los bonos y su saldo; solo el superadmin los crea o desactiva.
+function BonosRegalo({ bonos, clientes, esSuper }) {
   const [nuevo, setNuevo] = useState(false);
   const [abiertoId, setAbiertoId] = useState(null);
   const [filtro, setFiltro] = useState("");
@@ -2326,7 +2327,7 @@ function BonosRegalo({ bonos, clientes }) {
   return (
     <div>
       <Cabecera titulo="Bonos regalo" subtitulo="Saldo regalado a clientes concretos, que pueden usar como forma de pago.">
-        <BotonPrimario icon={Plus} onClick={() => setNuevo(true)}>Nuevo bono</BotonPrimario>
+        {esSuper && <BotonPrimario icon={Plus} onClick={() => setNuevo(true)}>Nuevo bono</BotonPrimario>}
       </Cabecera>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-5">
         <TarjetaStat titulo="Bonos activos" valor={activos.length} Icon={Gift} />
@@ -2363,11 +2364,11 @@ function BonosRegalo({ bonos, clientes }) {
                 </tr>
               );
             })}
-            {lista.length === 0 && <tr><td colSpan={6} className="px-5 py-8 text-center text-[#4B5563]">{bonos.datos.length ? "Ningún bono coincide." : "Todavía no hay bonos regalo. Crea el primero con «Nuevo bono»."}</td></tr>}
+            {lista.length === 0 && <tr><td colSpan={6} className="px-5 py-8 text-center text-[#4B5563]">{bonos.datos.length ? "Ningún bono coincide." : esSuper ? "Todavía no hay bonos regalo. Crea el primero con «Nuevo bono»." : "Todavía no hay bonos regalo."}</td></tr>}
           </tbody>
         </table>
       </Tarjeta>
-      <ModalNuevoBono open={nuevo} onClose={() => setNuevo(false)} clientes={clientes} />
+      <ModalNuevoBono open={nuevo && esSuper} onClose={() => setNuevo(false)} clientes={clientes} />
       <Modal open={!!abierto} onClose={() => setAbiertoId(null)} title={abierto ? `Bono «${abierto.nombre}»` : ""}>
         {abierto && (
           <div className="text-sm">
@@ -2383,7 +2384,7 @@ function BonosRegalo({ bonos, clientes }) {
                 </div>
               ))}
             </div>
-            <BotonSecundario onClick={() => actualizarDoc(COL_BONOS, abierto.id, { activo: abierto.activo === false })}>{abierto.activo === false ? "Volver a activar" : "Desactivar bono"}</BotonSecundario>
+            {esSuper && <BotonSecundario onClick={() => actualizarDoc(COL_BONOS, abierto.id, { activo: abierto.activo === false })}>{abierto.activo === false ? "Volver a activar" : "Desactivar bono"}</BotonSecundario>}
           </div>
         )}
       </Modal>
@@ -4698,7 +4699,7 @@ export default function App() {
           {vista === "pendientes" && <VentasPendientes ventas={ventas} />}
           {vista === "clientes" && <Clientes clientes={clientes} ventas={ventas} userRole={userRole} />}
           {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb />}
-          {vista === "bonos" && userRole === "superadmin" && <BonosRegalo bonos={bonos} clientes={clientes} />}
+          {vista === "bonos" && <BonosRegalo bonos={bonos} clientes={clientes} esSuper={userRole === "superadmin"} />}
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
           {vista === "productos" && <Productos productos={productos} categorias={categorias} />}
           {vista === "ofertas" && <Ofertas ofertas={ofertas} productos={productos} categorias={categorias} />}
