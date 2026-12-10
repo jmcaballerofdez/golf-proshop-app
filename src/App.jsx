@@ -448,6 +448,23 @@ function descuentoManual(importe, tipo, valor) {
   const d = tipo === "importe" ? v : importe * Math.min(v, 100) / 100;
   return Math.min(importe, d);
 }
+// Descuento en euros y en porcentaje a la vez: "-10,00 € (-20 %)".
+const pctTxt = (n) => (Math.round((Number(n) || 0) * 10) / 10).toLocaleString("es-ES") + " %";
+function textoAhorro(antes, despues) {
+  const d = (Number(antes) || 0) - (Number(despues) || 0);
+  if (!(antes > 0) || d <= 0.004) return "";
+  return `-${euros(d)} (-${pctTxt((d / antes) * 100)})`;
+}
+// Para una campaña: lo que supone en € si es de %, o en % si es de € / precio especial.
+function equivalenciaCampana(c, productos) {
+  const afectados = (productos || []).filter((p) => aplicaAProducto(c, p) && pvpConIVA(p) > 0);
+  if (!afectados.length || !(Number(c.valor) >= 0)) return "";
+  const datos = afectados.map((p) => { const pvp = pvpConIVA(p), precio = aplicarDescuento(pvp, { ...c, valor: Number(c.valor) }); return { eur: pvp - precio, pct: ((pvp - precio) / pvp) * 100 }; });
+  const rango = (arr, f) => { const mn = Math.min(...arr), mx = Math.max(...arr); return Math.abs(mx - mn) < 0.05 ? f(mn) : `${f(mn)} a ${f(mx)}`; };
+  if (c.tipoDescuento === "porcentaje") return `Ahorro: ${rango(datos.map((d) => d.eur), (n) => euros(n))}${afectados.length > 1 ? " según el producto" : ""}`;
+  return `Equivale a -${rango(datos.map((d) => d.pct), pctTxt)}${afectados.length > 1 ? " según el producto" : ""}`;
+}
+
 function calcularTicketConAjustes(carrito, ajustes, dtoTicket, precioSinIVADe = precioCampanaSinIVA) {
   const lineas = carrito.map((l) => {
     const iva = Number(l.producto.porcentajeIVA) || 0;
@@ -1566,7 +1583,7 @@ function pagosTicketHTML(v) {
 const ahorroTicket = (v) => (v.items || []).reduce((s, it) => s + (Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0), 0);
 function htmlTicket(v, f) {
   const d = fechaVenta(v);
-  const lineas = (v.items || []).map((it) => `<tr><td>${it.cantidad}</td><td>${escH(it.nombre)}${(Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0) > 0.004 ? `<br><small>Dto. -${eurH((Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0))}</small>` : ""}</td><td class="n">${eurH(it.subtotal)}</td></tr>`).join("");
+  const lineas = (v.items || []).map((it) => `<tr><td>${it.cantidad}</td><td>${escH(it.nombre)}${(Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0) > 0.004 ? `<br><small>Dto. -${eurH((Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0))} (-${pctTxt((((Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0)) / ((Number(it.subtotal) || 0) + (Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0) || 1)) * 100)})</small>` : ""}</td><td class="n">${eurH(it.subtotal)}</td></tr>`).join("");
   const iva = desgloseIVA(v).map(([t, x]) => `<tr><td>IVA ${t}%</td><td class="n">${eurH(x.base)}</td><td class="n">${eurH(x.cuota)}</td></tr>`).join("");
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ticket ${escH(v.numeroTicket)}</title><style>
   /* Impresora térmica (TM-88): solo negro puro, letra sin serifa y algo gruesa; los grises y trazos finos salen borrosos. */
@@ -1881,6 +1898,8 @@ function AjustesCaja({ lineas, ajustes, ajustar, dtoTicket, setDtoTicket, descue
                   </div>
                 </label>
               </div>
+              {(l.precioModificado && l.pvpUnidad < l.pvpOriginal - 0.004) && <p className="text-xs mt-1.5" style={{ color: PRIMARY }}>Precio nuevo: {textoAhorro(l.pvpOriginal, l.pvpUnidad)} por unidad</p>}
+              {l.descuentoLinea > 0.004 && <p className="text-xs mt-1" style={{ color: PRIMARY }}>Descuento: {textoAhorro(l.pvpUnidad * l.cantidad, l.pvpUnidad * l.cantidad - l.descuentoLinea)}</p>}
             </div>
           );
         })}
@@ -1893,7 +1912,7 @@ function AjustesCaja({ lineas, ajustes, ajustar, dtoTicket, setDtoTicket, descue
             <option value="porcentaje">%</option><option value="importe">€</option>
           </select>
         </div>
-        {descuentoTicket > 0 && <p className="text-xs mt-1.5" style={{ color: PRIMARY }}>Se descuentan {euros(descuentoTicket)} repartidos entre las líneas.</p>}
+        {descuentoTicket > 0 && (() => { const antes = lineas.reduce((a, l) => a + (Number(l.pvpUnidad) || 0) * l.cantidad - (Number(l.descuentoLinea) || 0), 0); return <p className="text-xs mt-1.5" style={{ color: PRIMARY }}>Se descuentan {textoAhorro(antes, antes - descuentoTicket) || euros(descuentoTicket)}, repartidos entre las líneas.</p>; })()}
       </div>
       {hayAjustes && <button onClick={quitarAjustes} className="text-xs text-[#4B5563] hover:text-[#E2685C] underline">Quitar todos los ajustes</button>}
     </div>
@@ -2079,7 +2098,7 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
                   return (
                     <div>
                       <p className="text-sm font-bold" style={{ color: "#C64B3F" }}>{euros(pr.precioConIVA)} <span className="text-[11px] font-normal text-[#4B5563] line-through">{euros(pr.precioOriginalConIVA)}</span></p>
-                      <p className="text-[10px] text-[#C64B3F] truncate">{pr.campana.nombre || "Oferta"} · {textoDescuento(pr.campana, euros)}</p>
+                      <p className="text-[10px] text-[#C64B3F] truncate">{pr.campana.nombre || "Oferta"} · {textoAhorro(pr.precioOriginalConIVA, pr.precioConIVA)}</p>
                     </div>
                   );
                 })()}
@@ -2111,7 +2130,7 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
                   <p className="text-xs text-[#4B5563]">
                     {l.ajustada && <span className="line-through mr-1.5 text-[#9CA3AF]">{euros(l.pvpOriginal * l.cantidad)}</span>}
                     {euros(l.subtotal)}
-                    {l.precio.campana && <span className="text-[#C64B3F]"> · {l.precio.campana.nombre || "Oferta"} (-{euros(l.precio.ahorroConIVA * l.cantidad)})</span>}
+                    {l.precio.campana && <span className="text-[#C64B3F]"> · {l.precio.campana.nombre || "Oferta"} (-{euros(l.precio.ahorroConIVA * l.cantidad)} · -{pctTxt(l.precio.precioOriginalConIVA > 0 ? (l.precio.ahorroConIVA / l.precio.precioOriginalConIVA) * 100 : 0)})</span>}
                     {l.ajustada && <span className="ml-1.5 font-medium" style={{ color: PRIMARY }}>{l.precioModificado ? "precio cambiado" : "dto. manual"}</span>}
                   </p>
                 </div>
@@ -3560,9 +3579,19 @@ function ModalOferta({ open, onClose, oferta, productos, categorias }) {
       <label className="flex items-center gap-2 text-sm text-[#111827] mb-3 cursor-pointer">
         <input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={form.activa !== false} onChange={(e) => setForm({ ...form, activa: e.target.checked })} /> Campaña activa (desmárcala para pausarla sin borrarla)
       </label>
-      {ejemplo && Number(form.valor) > 0 && (
-        <p className="text-xs text-[#4B5563] mb-3">Ejemplo: {ejemplo.nombre} pasa de {euros(pvpConIVA(ejemplo))} a <b className="text-[#111827]">{euros(aplicarDescuento(pvpConIVA(ejemplo), { ...form, valor: Number(form.valor) }))}</b>.</p>
-      )}
+      {ejemplo && form.valor !== "" && Number(form.valor) >= 0 && (() => {
+        const c = { ...form, valor: Number(form.valor) };
+        const afect = productos.filter((p) => aplicaAProducto(c, p));
+        return (
+          <div className="text-xs text-[#4B5563] mb-3 rounded-xl bg-[#F3F4F6] px-3.5 py-2.5 space-y-1">
+            <p className="font-medium text-[#111827]">{equivalenciaCampana(c, productos)}</p>
+            {afect.slice(0, 5).map((p) => { const pvp = pvpConIVA(p), precio = aplicarDescuento(pvp, c); return (
+              <p key={p.id} className="flex justify-between gap-2"><span className="truncate">{p.nombre}</span><span className="whitespace-nowrap">{euros(pvp)} → <b className="text-[#111827]">{euros(precio)}</b> {textoAhorro(pvp, precio) && `(${textoAhorro(pvp, precio)})`}</span></p>
+            ); })}
+            {afect.length > 5 && <p>… y {afect.length - 5} productos más.</p>}
+          </div>
+        );
+      })()}
       {errores.length > 0 && <div className="text-xs text-[#C64B3F] bg-[#FBE9E7] rounded-lg p-2.5 mb-3">{errores.map((e) => <p key={e}>{e}</p>)}</div>}
       <p className="text-xs text-[#4B5563] mb-3">Si un producto está en varias campañas a la vez, se aplica la que deja el precio más bajo (no se suman).</p>
       <div className="pt-1"><BotonPrimario onClick={guardar}>Guardar campaña</BotonPrimario></div>
@@ -3605,6 +3634,7 @@ function Ofertas({ ofertas, productos, categorias }) {
                 <p className="text-2xl font-bold mt-2" style={{ color: PRIMARY, fontFamily: "'Playfair Display', serif" }}>
                   {textoDescuento(o, euros)}
                 </p>
+                {equivalenciaCampana(o, productos.datos) && <p className="text-xs font-medium mt-1" style={{ color: PRIMARY }}>{equivalenciaCampana(o, productos.datos)}</p>}
                 <p className="text-xs text-[#4B5563] mt-2 mb-4">{o.fechaInicio || "Sin inicio"} → {o.fechaFin || "Sin fin"}</p>
                 <div className="flex items-center gap-1.5 pt-3 border-t border-[#F0F1F3]">
                   <button onClick={() => setModal(o)} className="p-1.5 text-[#4B5563] hover:text-[#111827] rounded-lg hover:bg-[#F3F4F6] transition-colors"><Pencil size={15} /></button>
