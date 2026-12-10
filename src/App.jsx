@@ -17,7 +17,7 @@ import { BookOpen,
   Minus, Trash, Receipt, AlertTriangle,
   GraduationCap, Wrench, Wallet, Home, Banknote, Lock, Unlock,
   Mail, UserPlus, Shield, Loader2, Settings2, AlertOctagon, ClipboardCheck,
-  Globe, ImagePlus, Star, Contact, Upload, Download, Search, RotateCcw,
+  Globe, ImagePlus, Star, Contact, Upload, Download, Search, RotateCcw, Printer,
 } from "lucide-react";
 
 // ─── Firebase Config ───────────────────────────────────────────────
@@ -1595,7 +1595,6 @@ function textoTicket(v, f) {
 // Impresión directa del ticket (sin abrir ventana nueva), con un iframe oculto.
 // Si Chrome se abre con --kiosk-printing, sale directo por la impresora
 // predeterminada (TM-88) sin mostrar el diálogo de imprimir.
-const CLAVE_IMPRIMIR_AL_COBRAR = "proshop_imprimirAlCobrar";
 function imprimirTicketDirecto(venta, fiscal) {
   const fr = document.createElement("iframe");
   fr.setAttribute("aria-hidden", "true");
@@ -1622,7 +1621,8 @@ function AccionesDocumento({ venta, fiscal, emailCliente }) {
   };
   return (
     <div className="flex flex-wrap gap-2 mt-4">
-      <BotonSecundario onClick={() => abrirDocumento(htmlTicket(venta, fiscal))} icon={Receipt}>Ticket</BotonSecundario>
+      <BotonPrimario onClick={() => imprimirTicketDirecto(venta, fiscal)} icon={Printer}>Imprimir ticket</BotonPrimario>
+      <BotonSecundario onClick={() => abrirDocumento(htmlTicket(venta, fiscal))} icon={Receipt}>Ver ticket</BotonSecundario>
       <BotonSecundario onClick={enviar} icon={Mail}>Enviar</BotonSecundario>
       {emailCliente && <BotonSecundario onClick={enviarEmailCliente} icon={Mail}>Enviar ticket por email</BotonSecundario>}
       {esDevolucion(venta) ? null : venta.factura
@@ -1797,8 +1797,6 @@ function TPV({ productos, empleados, clientes, ofertas }) {
   const [pestana, setPestana] = useState("ticket"); // "ticket" | "ajustes"
   const [ajustes, setAjustes] = useState({}); // { [productoId]: { precioPVP, dtoTipo, dtoValor } }
   const [dtoTicket, setDtoTicket] = useState({ tipo: "porcentaje", valor: "" });
-  const [imprimirAlCobrar, setImprimirAlCobrar] = useState(() => { try { return localStorage.getItem(CLAVE_IMPRIMIR_AL_COBRAR) === "1"; } catch { return false; } });
-  const cambiarImprimirAlCobrar = (v) => { setImprimirAlCobrar(v); try { localStorage.setItem(CLAVE_IMPRIMIR_AL_COBRAR, v ? "1" : "0"); } catch { /* sin almacenamiento */ } };
 
   const disponibles = productos.datos.filter((p) => p.activo !== false && p.nombre.toLowerCase().includes(busqueda.toLowerCase()));
 
@@ -1875,7 +1873,6 @@ function TPV({ productos, empleados, clientes, ofertas }) {
     };
     const refVenta = await crearDoc("proshop_ventas", datosVenta);
     setUltimaVenta({ ...datosVenta, id: refVenta.id, creadoEn: new Date() });
-    if (imprimirAlCobrar) imprimirTicketDirecto({ ...datosVenta, creadoEn: new Date() }, fiscal);
     for (const l of lineas) {
       await actualizarDoc("proshop_productos", l.producto.id, { stockActual: increment(-l.cantidad) });
       await crearDoc("proshop_movimientosStock", { productoId: l.producto.id, tipo: "venta", cantidad: -l.cantidad, motivo: `Venta #${numeroTicket}`, empleadoId });
@@ -1997,10 +1994,6 @@ function TPV({ productos, empleados, clientes, ofertas }) {
 
           <div className="mt-4">
             <BotonPrimario icon={Receipt} onClick={cobrar} disabled={lineas.length === 0 || guardando}>{guardando ? "Guardando…" : metodoPago === PENDIENTE_PAGO ? "Guardar como pendiente de pago" : "Cobrar y guardar ticket"}</BotonPrimario>
-            <label className="flex items-center gap-2 mt-3 text-xs text-[#4B5563] cursor-pointer select-none">
-              <input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={imprimirAlCobrar} onChange={(e) => cambiarImprimirAlCobrar(e.target.checked)} />
-              Imprimir ticket al cobrar en este ordenador
-            </label>
           </div>
         </Tarjeta>
       </div>
