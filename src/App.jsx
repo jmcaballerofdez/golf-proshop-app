@@ -1618,7 +1618,8 @@ function AccionesDocumento({ venta, fiscal, emailCliente }) {
   if (!venta) return null;
   const enviar = async () => {
     const txt = textoTicket(venta, fiscal);
-    if (navigator.share) { try { await navigator.share({ title: "Ticket " + venta.numeroTicket, text: txt }); return; } catch { /* cancelado */ } }
+    // En el ordenador, directo al programa de correo; el menú «Compartir» solo en móvil/tablet.
+    if (navigator.share && window.matchMedia?.("(pointer: coarse)").matches) { try { await navigator.share({ title: "Ticket " + venta.numeroTicket, text: txt }); return; } catch { /* cancelado */ } }
     window.location.href = "mailto:?subject=" + encodeURIComponent("Ticket " + venta.numeroTicket + " · " + fiscal.nombreComercial) + "&body=" + encodeURIComponent(txt);
   };
   const enviarEmailCliente = () => {
