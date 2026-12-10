@@ -1515,7 +1515,7 @@ function formatoNumeroDoc(serie, n, anio) {
   return `${serie}${String(n).padStart(serie === "SGT" ? 6 : 4, "0")}-${String(anio).slice(-2)}`;
 }
 const contadorRef = (serie, anio) => docClub("proshop_config", `contador-${serie}-${anio}`);
-const FISCAL_VACIO = { nombreComercial: "Caballero Golf Business", titular: "José Manuel Caballero Fernández", nif: "", direccion: "", cp: "", ciudad: "Ciudad Real", telefono: "692 18 17 48", email: "", web: "shopgolf.eu", pie: "Gracias por su compra. Cambios y devoluciones en 15 días con el ticket." };
+const FISCAL_VACIO = { nombreComercial: "Caballero Golf Business", titular: "José Manuel Caballero Fernández", nif: "", direccion: "", cp: "", ciudad: "Ciudad Real", telefono: "692 18 17 48", email: "", web: "shopgolf.eu", direccionTienda: "Carretera Nacional 401, Km. 182 - 13005 - CIUDAD REAL", pie: "Gracias por su compra. Cambios y devoluciones en 15 días con el ticket." };
 function useDatosFiscales() {
   const [fiscal, setFiscal] = useState(FISCAL_VACIO);
   useEffect(() => onSnapshot(docClub("proshop_config", "fiscal"), (s) => { if (s.exists()) setFiscal({ ...FISCAL_VACIO, ...s.data() }); }, () => {}), []);
