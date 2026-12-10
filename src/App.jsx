@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import JsBarcode from "jsbarcode";
+import { createPortal } from "react-dom";
 import { initializeApp, deleteApp } from "firebase/app";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
 import {
@@ -19,7 +20,7 @@ import { BookOpen,
   Minus, Trash, Receipt, AlertTriangle,
   GraduationCap, Wrench, Wallet, Home, Banknote, Lock, Unlock,
   Mail, UserPlus, Shield, Loader2, Settings2, AlertOctagon, ClipboardCheck,
-  Globe, ImagePlus, Star, Contact, Upload, Download, Search, RotateCcw, Printer, MessageCircle, Gift,
+  Globe, ImagePlus, Star, ZoomIn, Contact, Upload, Download, Search, RotateCcw, Printer, MessageCircle, Gift,
 } from "lucide-react";
 
 // ─── Firebase Config ───────────────────────────────────────────────
@@ -1295,10 +1296,47 @@ async function comprimirFoto(file, max = 1200) {
 
 // Imagen del producto (la que sale en el TPV y en la lista). Si no tiene, usa la primera foto de la web.
 const imagenDe = (p) => p?.imagen || p?.web?.fotos?.[0] || "";
+// Miniatura: al pasar el ratón se ve más grande; con la lupa se abre a pantalla completa.
 function MiniaturaProducto({ producto, size = 40 }) {
   const src = imagenDe(producto);
+  const [hover, setHover] = useState(null); // posición de la vista ampliada
+  const [grande, setGrande] = useState(false);
+  useEffect(() => {
+    if (!grande) return;
+    const k = (e) => e.key === "Escape" && setGrande(false);
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [grande]);
   if (!src) return <Avatar nombre={producto.nombre} />;
-  return <img src={src} alt="" loading="lazy" className="rounded-lg object-contain bg-white border border-[#E5E7EB] shrink-0" style={{ width: size, height: size }} />;
+  const T = 260;
+  function entrar(e) {
+    if (window.matchMedia("(pointer: coarse)").matches) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const left = r.right + 12 + T < window.innerWidth ? r.right + 12 : Math.max(8, r.left - 12 - T);
+    const top = Math.min(Math.max(8, r.top + r.height / 2 - T / 2), window.innerHeight - T - 8);
+    setHover({ left, top });
+  }
+  return (
+    <>
+      <div className="relative shrink-0" style={{ width: size, height: size }} onMouseEnter={entrar} onMouseLeave={() => setHover(null)}>
+        <img src={src} alt="" loading="lazy" className="w-full h-full rounded-lg object-contain bg-white border border-[#E5E7EB]" />
+        <button type="button" title="Ver imagen grande" onClick={(e) => { e.stopPropagation(); setHover(null); setGrande(true); }}
+          className="absolute -bottom-1.5 -right-1.5 bg-white rounded-full p-1 shadow border border-[#E5E7EB] text-[#2563EB] hover:bg-[#F3F4F6]"><ZoomIn size={12} /></button>
+      </div>
+      {hover && createPortal(
+        <div className="fixed z-[60] pointer-events-none rounded-xl bg-white border border-[#E5E7EB] shadow-[0_12px_40px_rgba(6,16,28,0.25)] p-2" style={{ left: hover.left, top: hover.top, width: T, height: T }}>
+          <img src={src} alt="" className="w-full h-full object-contain" />
+        </div>, document.body
+      )}
+      {grande && createPortal(
+        <div className="fixed inset-0 z-[70] bg-[#0A1826]/80 flex flex-col items-center justify-center p-4 cursor-zoom-out" onClick={(e) => { e.stopPropagation(); setGrande(false); }}>
+          <img src={src} alt={producto.nombre} className="max-w-[92vw] max-h-[80vh] object-contain rounded-xl bg-white" />
+          <p className="mt-3 text-white font-medium text-center">{producto.nombre}</p>
+          <button type="button" className="absolute top-4 right-4 bg-white rounded-full p-2 text-[#111827] shadow" title="Cerrar"><X size={20} /></button>
+        </div>, document.body
+      )}
+    </>
+  );
 }
 function FotoProducto({ imagen, setImagen, productoId, nombre }) {
   const [subiendo, setSubiendo] = useState(false);
