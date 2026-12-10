@@ -1889,15 +1889,15 @@ function TPV({ productos, empleados, clientes, ofertas }) {
                     <Plus size={13} color="white" strokeWidth={2.5} />
                   </div>
                 </div>
-                <p className="text-sm font-medium text-[#111827] line-clamp-2 leading-snug">{p.nombre}</p>
-                <p className="text-xs text-[#4B5563] mb-1.5">{p.categoria}</p>
+                <p className="text-xs font-medium text-[#111827] line-clamp-2 leading-snug">{p.nombre}</p>
+                <p className="text-[11px] text-[#4B5563] mb-1">{p.categoria}</p>
                 {(() => {
                   const pr = precioDe(p);
-                  if (!pr.campana) return <p className="text-base font-bold" style={{ color: PRIMARY }}>{euros(pr.precioConIVA)}</p>;
+                  if (!pr.campana) return <p className="text-sm font-bold" style={{ color: PRIMARY }}>{euros(pr.precioConIVA)}</p>;
                   return (
                     <div>
-                      <p className="text-base font-bold" style={{ color: "#C64B3F" }}>{euros(pr.precioConIVA)} <span className="text-xs font-normal text-[#4B5563] line-through">{euros(pr.precioOriginalConIVA)}</span></p>
-                      <p className="text-[11px] text-[#C64B3F] truncate">{pr.campana.nombre || "Oferta"} · {textoDescuento(pr.campana, euros)}</p>
+                      <p className="text-sm font-bold" style={{ color: "#C64B3F" }}>{euros(pr.precioConIVA)} <span className="text-[11px] font-normal text-[#4B5563] line-through">{euros(pr.precioOriginalConIVA)}</span></p>
+                      <p className="text-[10px] text-[#C64B3F] truncate">{pr.campana.nombre || "Oferta"} · {textoDescuento(pr.campana, euros)}</p>
                     </div>
                   );
                 })()}
