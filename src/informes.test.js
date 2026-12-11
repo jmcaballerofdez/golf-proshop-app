@@ -101,3 +101,20 @@ describe("aCSV", () => {
     expect(csv).toBe("﻿Nombre;Importe\r\n\"A;B\";1,5");
   });
 });
+
+describe("ventas fiadas anuladas o sustituidas", () => {
+  it("no cuentan ni la fiada anulada ni su anulación; sí la venta nueva", () => {
+    const ventas = [
+      { id: "a", numeroTicket: "T1", total: 71.9, metodoPago: "Pendiente de pago", pendiente: false, anuladaPendiente: true, creadoEn: new Date("2026-12-05T10:00:00"), items: [] },
+      { id: "b", numeroTicket: "R1", tipoDoc: "devolucion", total: -71.9, metodoPago: "Pendiente de pago", creadoEn: new Date("2026-12-11T10:00:00"), items: [] },
+      { id: "c", numeroTicket: "T2", total: 70, metodoPago: "Efectivo", pagos: [{ metodo: "Efectivo", importe: 70 }], fueFiada: true, creadoEn: new Date("2026-12-11T10:00:00"), items: [] },
+    ];
+    const hoy = calcularInforme({ ventas, desde: new Date("2026-12-11T00:00:00"), hasta: new Date("2026-12-11T23:59:59") });
+    expect(hoy.resumen.netas).toBe(70);
+    expect(hoy.resumen.devoluciones).toBe(0);
+    const mes = calcularInforme({ ventas, desde: new Date("2026-12-01T00:00:00"), hasta: new Date("2026-12-31T23:59:59") });
+    expect(mes.resumen.netas).toBe(70);
+    expect(mes.resumen.tickets).toBe(1);
+  });
+});
+

@@ -13,7 +13,7 @@ import {
 } from "firebase/auth";
 import { TIPOS_DESCUENTO, ALCANCES, alcanceDe, productosDe, estadoCampana, aplicaAProducto, aplicarDescuento, pvpConIVA, precioVigente, validarCampana, textoDescuento } from "./campanas.js";
 import { getFunctions, httpsCallable } from "firebase/functions";
-import { PERIODOS, rangoPeriodo, calcularInforme, resumenVentas, aCSV, diaId } from "./informes.js";
+import { PERIODOS, rangoPeriodo, calcularInforme, resumenVentas, aCSV, diaId, cuentaComoVenta } from "./informes.js";
 import { getStorage, ref as refStorage, uploadBytes, getDownloadURL } from "firebase/storage";
 import { BookOpen, ScanBarcode, Undo2, FileSpreadsheet,
   Calendar, LayoutDashboard, Clock, Package, ShoppingCart, Tag, Users,
@@ -895,10 +895,9 @@ function UltimasVentas({ ventas }) {
 
 function Panel({ ventas, productos, fichajes, categorias, onAbrirVentas, cajaHoy, onIrCaja }) {
   const hoy = new Date().toDateString();
-  // Las anulaciones de ventas que estaban pendientes de pago (fiadas otro día y luego
-  // modificadas o anuladas) no restan de lo vendido hoy: ese dinero nunca entró en caja.
-  const anulaFiado = (v) => esDevolucion(v) && v.metodoPago === PENDIENTE_PAGO;
-  const ventasHoy = ventas.datos.filter((v) => v.creadoEn?.toDate?.().toDateString() === hoy && !anulaFiado(v));
+  // Las ventas fiadas que se anularon (o se modificaron en el TPV) y sus anulaciones
+  // no cuentan: ese dinero nunca entró. Mismo criterio que los Informes.
+  const ventasHoy = ventas.datos.filter((v) => v.creadoEn?.toDate?.().toDateString() === hoy && cuentaComoVenta(v));
   const totalHoy = ventasHoy.reduce((s, v) => s + (v.total || 0), 0);
   const numVentasHoy = ventasHoy.filter((v) => !esDevolucion(v)).length;
   const ticketMedio = numVentasHoy ? totalHoy / numVentasHoy : 0;

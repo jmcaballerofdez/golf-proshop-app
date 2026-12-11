@@ -95,8 +95,14 @@ function acumular(mapa, clave, init) {
   return mapa.get(clave);
 }
 
+// Una venta fiada que luego se anuló (o se modificó en el TPV y se sustituyó por
+// otra) nunca llegó a cobrarse: ni ella ni su anulación cuentan como venta.
+// Así lo vendido es lo realmente cobrado (igual que el Panel).
+export const cuentaComoVenta = (v) => !v?.anuladaPendiente && !(esDevolucionV(v) && v?.metodoPago === PENDIENTE);
+
 // Resumen rápido de ventas (para comparar con el periodo anterior).
-export function resumenVentas(ventas, desde, hasta) {
+export function resumenVentas(ventasTodas, desde, hasta) {
+  const ventas = ventasTodas.filter(cuentaComoVenta);
   let brutas = 0, devol = 0, tickets = 0;
   for (const v of ventas) {
     if (!enRango(aFecha(v.creadoEn), desde, hasta)) continue;
@@ -107,7 +113,8 @@ export function resumenVentas(ventas, desde, hasta) {
 }
 
 // Informe completo de un periodo.
-export function calcularInforme({ ventas = [], productos = [], caja = [], entradas = [], desde, hasta }) {
+export function calcularInforme({ ventas: ventasTodas = [], productos = [], caja = [], entradas = [], desde, hasta }) {
+  const ventas = ventasTodas.filter(cuentaComoVenta);
   const productosPorId = Object.fromEntries(productos.map((p) => [p.id, p]));
   const enPeriodo = ventas.filter((v) => enRango(aFecha(v.creadoEn), desde, hasta));
   const normales = enPeriodo.filter((v) => !esDevolucionV(v));
