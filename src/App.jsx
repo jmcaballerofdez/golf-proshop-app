@@ -2895,6 +2895,48 @@ function ModalNuevoBono({ open, onClose, clientes, clienteInicial = null }) {
     </Modal>
   );
 }
+// Añadir saldo a un bono (recarga). Queda en los movimientos del bono.
+function RecargaBono({ bono }) {
+  const [importe, setImporte] = useState("");
+  const [nota, setNota] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => { setImporte(""); setNota(""); }, [bono.id]);
+  async function recargar() {
+    const imp = r2(Number(String(importe).replace(",", ".")) || 0);
+    if (imp <= 0) { alert("Indica el importe que se añade al bono."); return; }
+    if (!confirm(`¿Añadir ${euros(imp)} al bono «${bono.nombre}» de ${bono.clienteNombre}? Saldo nuevo: ${euros((Number(bono.saldo) || 0) + imp)}`)) return;
+    setGuardando(true);
+    try {
+      await updateDoc(docClub(COL_BONOS, bono.id), {
+        saldo: increment(imp), importeInicial: increment(imp), activo: true, actualizadoEn: serverTimestamp(),
+        movimientos: arrayUnion({ tipo: "recarga", importe: imp, nota: nota.trim(), fecha: new Date().toISOString(), por: auth.currentUser?.email || "" }),
+      });
+      setImporte(""); setNota("");
+    } catch (e) { alert("No se pudo añadir el saldo. Revisa la conexión.\n" + (e?.message || e)); }
+    setGuardando(false);
+  }
+  return (
+    <div className="border border-[#E5E7EB] rounded-xl p-3 mb-4">
+      <p className="text-[13px] font-medium text-[#111827] mb-2">Añadir saldo</p>
+      <div className="flex gap-2 flex-wrap">
+        <input inputMode="decimal" className={cx(inputCls, "w-28")} placeholder="0,00 €" value={importe} onChange={(e) => setImporte(e.target.value)} onKeyDown={(e) => e.key === "Enter" && recargar()} />
+        <input className={cx(inputCls, "flex-1 min-w-[140px]")} placeholder="Nota (opcional): cumpleaños, premio…" value={nota} onChange={(e) => setNota(e.target.value)} onKeyDown={(e) => e.key === "Enter" && recargar()} />
+        <BotonPrimario icon={Plus} onClick={recargar} disabled={guardando}>{guardando ? "Guardando…" : "Añadir"}</BotonPrimario>
+      </div>
+      {bonoCaducado(bono) && <p className="text-xs text-[#C64B3F] mt-2">Este bono está caducado: aunque le añadas saldo no se podrá usar hasta que cambies la fecha de caducidad.</p>}
+    </div>
+  );
+}
+async function eliminarBono(bono) {
+  const usos = (bono.movimientos || []).filter((m) => m.tipo === "uso").length;
+  const aviso = usos
+    ? `El bono «${bono.nombre}» de ${bono.clienteNombre} ya se ha usado en ${usos} compra(s). Si lo eliminas, desaparece con su historial y, si se devuelve alguna de esas compras, el dinero no podrá volver a este bono.\n\n¿Eliminarlo definitivamente?`
+    : `¿Eliminar definitivamente el bono «${bono.nombre}» de ${bono.clienteNombre} (saldo ${euros(bono.saldo)})?`;
+  if (!confirm(aviso)) return false;
+  try { await borrarDoc(COL_BONOS, bono.id); return true; }
+  catch (e) { alert("No se pudo eliminar el bono. Revisa la conexión.\n" + (e?.message || e)); return false; }
+}
+
 // Crear, ver y desactivar bonos: superadmin, responsable de recepción y recepcionistas.
 const ROLES_BONOS = ["superadmin", "responsable_recepcion", "recepcion", "proshop"];
 function BonosRegalo({ bonos, clientes, esSuper }) {
@@ -2909,7 +2951,7 @@ function BonosRegalo({ bonos, clientes, esSuper }) {
   const saldoVivo = activos.reduce((s, b) => s + (Number(b.saldo) || 0), 0);
   return (
     <div>
-      <Cabecera titulo="Bonos regalo" subtitulo="Saldo regalado a clientes concretos, que pueden usar como forma de pago.">
+      <Cabecera titulo="Bonos regalo" subtitulo="Saldo regalado a clientes concretos. Pulsa en un bono para añadirle saldo, desactivarlo o eliminarlo.">
         {esSuper && <BotonPrimario icon={Plus} onClick={() => setNuevo(true)}>Nuevo bono</BotonPrimario>}
       </Cabecera>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-5">
@@ -2958,16 +3000,22 @@ function BonosRegalo({ bonos, clientes, esSuper }) {
             <p className="text-[#4B5563] mb-1">Código <b className="text-[#111827]">{abierto.codigo}</b> · Cliente <b className="text-[#111827]">{abierto.clienteNombre}</b></p>
             <p className="text-[#4B5563] mb-3">Importe {euros(abierto.importeInicial)} · Saldo <b style={{ color: PRIMARY }}>{euros(abierto.saldo)}</b>{abierto.fechaCaducidad ? ` · Caduca el ${fechaCorta(abierto.fechaCaducidad)}` : " · Sin caducidad"}</p>
             {abierto.notas && <p className="text-[#4B5563] mb-3">Notas: {abierto.notas}</p>}
+            {esSuper && <RecargaBono bono={abierto} />}
             <p className="text-[13px] font-medium text-[#111827] mb-2">Movimientos</p>
             <div className="space-y-1.5 mb-4 max-h-64 overflow-y-auto">
               {[...(abierto.movimientos || [])].reverse().map((m, i) => (
                 <div key={i} className="flex justify-between gap-2 border-b border-[#F0F1F3] pb-1.5 last:border-0">
-                  <span className="text-[#111827]">{m.tipo === "alta" ? "Alta del bono" : m.tipo === "uso" ? `Compra ${m.numeroTicket || ""}` : m.tipo === "devolucion" ? `Devolución ${m.numeroTicket || ""}` : "Ajuste"}<span className="text-xs text-[#4B5563]"> · {m.fecha ? new Date(m.fecha).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : ""}</span></span>
+                  <span className="text-[#111827]">{m.tipo === "alta" ? "Alta del bono" : m.tipo === "uso" ? `Compra ${m.numeroTicket || ""}` : m.tipo === "devolucion" ? `Devolución ${m.numeroTicket || ""}` : m.tipo === "recarga" ? `Saldo añadido${m.nota ? " · " + m.nota : ""}` : "Ajuste"}<span className="text-xs text-[#4B5563]"> · {m.fecha ? new Date(m.fecha).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : ""}</span></span>
                   <span className={cx("font-medium whitespace-nowrap", m.tipo === "uso" ? "text-[#C64B3F]" : "text-[#2E7D4F]")}>{m.tipo === "uso" ? "-" : "+"}{euros(m.importe)}</span>
                 </div>
               ))}
             </div>
-            {esSuper && <BotonSecundario onClick={() => actualizarDoc(COL_BONOS, abierto.id, { activo: abierto.activo === false })}>{abierto.activo === false ? "Volver a activar" : "Desactivar bono"}</BotonSecundario>}
+            {esSuper && (
+              <div className="flex gap-2 flex-wrap">
+                <BotonSecundario onClick={() => actualizarDoc(COL_BONOS, abierto.id, { activo: abierto.activo === false })}>{abierto.activo === false ? "Volver a activar" : "Desactivar bono"}</BotonSecundario>
+                <button onClick={async () => { if (await eliminarBono(abierto)) setAbiertoId(null); }} className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-medium text-[#C64B3F] border border-[#F3C5C0] hover:bg-[#FDECEA]"><Trash2 size={15} /> Eliminar bono</button>
+              </div>
+            )}
           </div>
         )}
       </Modal>
