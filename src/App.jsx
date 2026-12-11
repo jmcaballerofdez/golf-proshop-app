@@ -1993,6 +1993,8 @@ function emisorHTML(f) {
 const esDevolucion = (v) => v?.tipoDoc === "devolucion";
 // Líneas de forma de pago del ticket: una o varias (pago fraccionado / bono regalo).
 const etiquetaPago = (p) => (p.metodo === METODO_BONO ? `Bono regalo${p.bonoNombre ? " «" + p.bonoNombre + "»" : ""}` : nombreMetodo(p.metodo));
+// Forma de pago para mostrar: con el nombre del bono si se pagó con bono.
+const textoPago = (v) => (v?.pendiente || !Array.isArray(v?.pagos) || !v.pagos.some((p) => p.metodo === METODO_BONO) ? (v?.metodoPago || "") : [...new Set(v.pagos.map(etiquetaPago))].join(" + "));
 function pagosTicketHTML(v) {
   const tit = esDevolucion(v) ? "Devuelto en" : "Forma de pago";
   const ps = Array.isArray(v.pagos) ? v.pagos : [];
@@ -2048,7 +2050,7 @@ function htmlFactura(v, f) {
   <div class="res"><table><tr><th>Tipo IVA</th><th class="n">Base imponible</th><th class="n">Cuota</th></tr>${iva}
   <tr><td>Total base</td><td class="n" colspan="2">${eurH(v.baseImponibleTotal)}</td></tr><tr><td>Total IVA</td><td class="n" colspan="2">${eurH(v.cuotaIVATotal)}</td></tr>
   <tr class="total"><td>TOTAL FACTURA</td><td class="n" colspan="2">${eurH(v.total)}</td></tr></table></div>
-  <div class="nota">Forma de pago: ${escH(v.metodoPago)}.<br>Esta factura sustituye a la factura simplificada nº ${escH(v.numeroTicket)} de fecha ${d.toLocaleDateString("es-ES")}.</div>
+  <div class="nota">Forma de pago: ${escH(textoPago(v))}.<br>Esta factura sustituye a la factura simplificada nº ${escH(v.numeroTicket)} de fecha ${d.toLocaleDateString("es-ES")}.</div>
   <div class="pie">${escH(f.nombreComercial)} · ${escH(f.titular)} · NIF ${escH(f.nif)}${f.web ? " · " + escH(f.web) : ""}</div></body></html>`;
 }
 function textoTicket(v, f) {
@@ -2770,7 +2772,7 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos, venta
       )}
       <Modal open={!!ultimaVenta} onClose={() => setUltimaVenta(null)} title={ultimaVenta ? `✅ Venta cobrada · ${ultimaVenta.numeroTicket}` : ""}>
         {ultimaVenta && <div className="text-sm">
-          <p className="text-[#4B5563]">Total <b className="text-[#111827]">{euros(ultimaVenta.total)}</b> · {ultimaVenta.metodoPago}</p>
+          <p className="text-[#4B5563]">Total <b className="text-[#111827]">{euros(ultimaVenta.total)}</b> · {textoPago(ultimaVenta)}</p>
           {ultimaVenta.pendiente && <p className="mt-1"><Badge tone="ambar">Pendiente de pago</Badge></p>}
           {ultimaVenta.notas && <p className="text-[#4B5563] mt-1 whitespace-pre-line">Observaciones: <span className="text-[#111827]">{ultimaVenta.notas}</span></p>}
           {ultimaVenta.clienteNombre && <p className="text-[#4B5563] mt-1">Cliente: <b className="text-[#111827]">{ultimaVenta.clienteNombre}</b>{ultimaVenta.numeroSocio ? ` · Socio ${ultimaVenta.numeroSocio}` : ""}</p>}
@@ -3537,7 +3539,7 @@ function HistorialVentas({ ventas, userRole, clientes, empleados }) {
                 <td className="px-5 py-3 text-[#4B5563]">{fechaCorta(v.creadoEn)} · {horaCorta(v.creadoEn)}</td>
                 <td className="px-5 py-3">{v.clienteNombre ? <><p className="text-[#111827]">{v.clienteNombre}</p>{v.numeroSocio && <p className="text-xs text-[#4B5563]">Socio {v.numeroSocio}</p>}</> : <span className="text-[#9CA3AF]">—</span>}</td>
                 <td className="px-5 py-3 text-[#111827]">{v.empleadoNombre}</td>
-                <td className="px-5 py-3"><Badge>{v.metodoPago}</Badge></td>
+                <td className="px-5 py-3"><Badge>{textoPago(v)}</Badge></td>
                 <td className="px-5 py-3 text-[#4B5563]">{euros(v.baseImponibleTotal)}</td>
                 <td className="px-5 py-3 text-[#4B5563]">{euros(v.cuotaIVATotal)}</td>
                 <td className="px-5 py-3 font-semibold" style={{ color: esDevolucion(v) ? DESTRUCTIVE : PRIMARY }}>{euros(v.total)}</td>
@@ -3551,7 +3553,7 @@ function HistorialVentas({ ventas, userRole, clientes, empleados }) {
       <Modal open={!!abierta} onClose={() => setAbierta(null)} title={abierta ? `${esDevolucion(abierta) ? "Devolución" : "Ticket"} ${abierta.numeroTicket}` : ""}>
         {abierta && (
           <div className="text-sm">
-            <p className="text-[#4B5563] mb-3">{fechaCorta(abierta.creadoEn)} · {horaCorta(abierta.creadoEn)} · {abierta.empleadoNombre} · {abierta.metodoPago}</p>
+            <p className="text-[#4B5563] mb-3">{fechaCorta(abierta.creadoEn)} · {horaCorta(abierta.creadoEn)} · {abierta.empleadoNombre} · {textoPago(abierta)}</p>
             {esDevolucion(abierta) && <p className="text-[#C64B3F] mb-3 -mt-2">Devolución del ticket <button className="underline font-medium" onClick={() => setAbiertaId(abierta.devolucionDe?.id)}>{abierta.devolucionDe?.numeroTicket}</button>{abierta.motivoDevolucion ? ` · Motivo: ${abierta.motivoDevolucion}` : ""}</p>}
             {abierta.devoluciones?.length > 0 && <p className="text-[#C64B3F] mb-3 -mt-2">{abierta.anuladaPendiente ? "Anulada" : "Devoluciones"}: {abierta.devoluciones.map((d, i) => <span key={d.id}>{i > 0 && ", "}<button className="underline font-medium" onClick={() => setAbiertaId(d.id)}>{d.numeroTicket}</button></span>)}</p>}
             {abierta.clienteNombre && <p className="text-[#4B5563] mb-3 -mt-2">Cliente: <b className="text-[#111827]">{abierta.clienteNombre}</b>{abierta.numeroSocio ? ` · Socio ${abierta.numeroSocio}` : ""}</p>}
@@ -3966,7 +3968,7 @@ function ModalCliente({ open, onClose, cliente, ventas, tipos, clientes = [] }) 
                       <span className="font-medium text-[#111827]">{v.numeroTicket}{v.factura ? ` · Factura ${v.factura.numero}` : ""}</span>
                       <span className="font-semibold" style={{ color: PRIMARY }}>{euros(v.total)}</span>
                     </div>
-                    <p className="text-xs text-[#4B5563]">{fechaCorta(v.creadoEn)} · {horaCorta(v.creadoEn)} · {v.metodoPago} · {(v.items || []).map((it) => `${it.cantidad}× ${it.nombre}`).join(", ")}</p>
+                    <p className="text-xs text-[#4B5563]">{fechaCorta(v.creadoEn)} · {horaCorta(v.creadoEn)} · {textoPago(v)} · {(v.items || []).map((it) => `${it.cantidad}× ${it.nombre}`).join(", ")}</p>
                   </div>
                 ))}
                 {compras.length === 0 && <p className="text-sm text-[#4B5563]">Este cliente aún no tiene compras registradas.</p>}
