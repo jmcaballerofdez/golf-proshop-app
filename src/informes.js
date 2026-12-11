@@ -204,9 +204,16 @@ export function calcularInforme({ ventas = [], productos = [], caja = [], entrad
   const diaDesde = diaId(desde), diaHasta = diaId(hasta);
   const cajas = caja.filter((c) => c.fecha && c.fecha >= diaDesde && c.fecha <= diaHasta)
     .sort((a, b) => (a.fecha < b.fecha ? -1 : 1))
-    .map((c) => ({ fecha: c.fecha, estado: c.estado || "", abre: c.empleadoAperturaNombre || "", cierra: c.empleadoCierreNombre || "", fondo: num(c.fondoInicial), esperado: c.efectivoEsperado ?? null, contado: c.efectivoContado ?? null, diferencia: c.diferencia ?? null, total: c.totalVentas ?? null }));
+    .map((c) => ({ fecha: c.fecha, estado: c.estado || "", abre: c.empleadoAperturaNombre || "", cierra: c.empleadoCierreNombre || "", fondo: num(c.fondoInicial),
+      retiradas: r2((Array.isArray(c.retiradas) ? c.retiradas : []).filter((x) => !x.anulada).reduce((s, x) => s + num(x.importe), 0)), esperado: c.efectivoEsperado ?? null, contado: c.efectivoContado ?? null, diferencia: c.diferencia ?? null, total: c.totalVentas ?? null }));
   const descuadre = cajas.reduce((s, c) => s + (c.diferencia === null ? 0 : num(c.diferencia)), 0);
   const cajasSinCerrar = cajas.filter((c) => c.estado !== "cerrada").length;
+  // Retiradas de efectivo (las anuladas no cuentan)
+  const retiradas = caja.filter((c) => c.fecha && c.fecha >= diaDesde && c.fecha <= diaHasta)
+    .flatMap((c) => (Array.isArray(c.retiradas) ? c.retiradas : []).filter((x) => !x.anulada)
+      .map((x) => ({ dia: c.fecha, fecha: x.fecha ? new Date(x.fecha) : null, importe: r2(num(x.importe)), motivo: x.motivo || "", nota: x.nota || "", empleado: x.empleadoNombre || "" })))
+    .sort((a, b) => (a.fecha || 0) - (b.fecha || 0));
+  const totalRetirado = retiradas.reduce((s, x) => s + x.importe, 0);
 
   // ── Entradas de mercancía (compras) ──
   const entradasP = entradas.filter((e) => e.fecha && e.fecha >= diaDesde && e.fecha <= diaHasta && !e.anulada);
@@ -250,7 +257,7 @@ export function calcularInforme({ ventas = [], productos = [], caja = [], entrad
       conCliente: normales.filter((v) => v.clienteId).length,
       cobrado: r2(cobrado), pagadoConBono: r2(pagadoConBono), numCobros, fiadoCobrado: r2(fiadoCobrado),
       fiadoEnPeriodo: r2(fiadoEnPeriodo), pendienteTotal: r2(pendienteHoy.reduce((s, v) => s + num(v.total), 0)), numPendientes: pendienteHoy.length,
-      compras: r2(compras), numEntradas: entradasP.length, descuadre: r2(descuadre), cajasSinCerrar,
+      compras: r2(compras), numEntradas: entradasP.length, descuadre: r2(descuadre), cajasSinCerrar, retiradas: r2(totalRetirado), numRetiradas: retiradas.length,
       valorStockCoste: r2(valorCoste), valorStockVenta: r2(valorVenta), prodSinCoste, negativos,
     },
     porDia: [...porDia.values()].sort((a, b) => (a.dia < b.dia ? -1 : 1)).map((r) => ({ ...r, brutas: r2(r.brutas), devoluciones: r2(r.devoluciones), netas: r2(r.netas) })),
@@ -266,7 +273,7 @@ export function calcularInforme({ ventas = [], productos = [], caja = [], entrad
     deudores: orden([...deudores.values()].map((r) => ({ ...r, importe: r2(r.importe) })), "importe"),
     devoluciones: devoluciones.map((v) => ({ fecha: aFecha(v.creadoEn), numero: v.numeroTicket || "", de: v.devolucionDe?.numeroTicket || "", motivo: v.motivoDevolucion || "", empleado: v.empleadoNombre || "", importe: r2(v.total) })),
     descuentos: normales.filter((v) => num(v.descuentoTotal) > 0).map((v) => ({ fecha: aFecha(v.creadoEn), numero: v.numeroTicket || "", empleado: v.empleadoNombre || "", cliente: v.clienteNombre || "", descuento: r2(v.descuentoTotal), total: r2(v.total) })),
-    cajas,
+    cajas, retiradas,
     entradas: entradasP.sort((a, b) => (a.fecha < b.fecha ? 1 : -1)),
     porProveedor: orden([...porProveedor.values()].map((r) => ({ ...r, coste: r2(r.coste) })), "coste"),
     sinVentas, bajoMinimo,

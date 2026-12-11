@@ -49,7 +49,7 @@ describe("calcularInforme", () => {
       items: [{ productoId: "p2", nombre: "Guante", cantidad: 1, baseImponible: 10, cuotaIVA: 2.1, subtotal: 12.1, porcentajeIVA: 21, costeUnitario: 4 }] },
     { id: "v5", tipoDoc: "factura_simplificada", creadoEn: d("2026-11-20T12:00:00"), metodoPago: "Bizum", fueFiada: true, pagadoEn: d("2026-12-05T09:00:00"), total: 5, baseImponibleTotal: 4.13, cuotaIVATotal: 0.87, items: [] },
   ];
-  const caja = [{ fecha: "2026-12-01", estado: "cerrada", diferencia: -2.5 }, { fecha: "2026-12-02", estado: "abierta" }];
+  const caja = [{ fecha: "2026-12-01", estado: "cerrada", diferencia: -2.5, retiradas: [{ id: "a", importe: 100, motivo: "Ingreso en el banco", fecha: "2026-12-01T18:00:00Z" }, { id: "b", importe: 20, anulada: true }] }, { fecha: "2026-12-02", estado: "abierta", retiradas: [{ id: "c", importe: 15.5, motivo: "Gastos varios", fecha: "2026-12-02T10:00:00Z" }] }];
   const entradas = [{ fecha: "2026-12-02", proveedor: "Titleist", unidades: 10, totalCoste: 100 }, { fecha: "2026-12-03", proveedor: "X", anulada: true, totalCoste: 999 }];
   const inf = calcularInforme({ ventas, productos, caja, entradas, desde: d("2026-12-01T00:00:00"), hasta: d("2026-12-31T23:59:59") });
 
@@ -80,6 +80,10 @@ describe("calcularInforme", () => {
   it("caja, compras y stock", () => {
     expect(inf.resumen.descuadre).toBe(-2.5);
     expect(inf.resumen.cajasSinCerrar).toBe(1);
+    expect(inf.resumen.retiradas).toBe(115.5);
+    expect(inf.resumen.numRetiradas).toBe(2);
+    expect(inf.cajas[0].retiradas).toBe(100);
+    expect(inf.retiradas[0].motivo).toBe("Ingreso en el banco");
     expect(inf.resumen.compras).toBe(100);
     expect(inf.resumen.valorStockCoste).toBe(50);
     expect(inf.bajoMinimo.map((p) => p.nombre)).toEqual(["Guante"]);

@@ -1193,8 +1193,87 @@ function DesglosePago({ desglose, total, numVentas, pendiente = 0, numPendientes
   );
 }
 
-function Caja({ caja, ventas, empleados }) {
+// ─── Retiradas de efectivo de la caja ───────────────────────────────
+// Se guardan dentro del documento de caja del día (campo "retiradas") y
+// restan del efectivo esperado. Nunca se borran: se anulan (queda constancia).
+const MOTIVOS_RETIRADA = ["Ingreso en el banco", "Pago a proveedor", "Gastos varios", "Cambio para otra caja", "Retirada para la oficina", "Otro"];
+const retiradasValidas = (c) => (Array.isArray(c?.retiradas) ? c.retiradas : []).filter((r) => !r.anulada);
+const totalRetiradas = (c) => r2(retiradasValidas(c).reduce((s, r) => s + (Number(r.importe) || 0), 0));
+function ModalRetirada({ open, onClose, empleados, efectivoDisponible, onConfirmar }) {
+  const [empleadoId, setEmpleadoId] = useState("");
+  const [pin, setPin] = useState("");
+  const [importe, setImporte] = useState("");
+  const [motivo, setMotivo] = useState(MOTIVOS_RETIRADA[0]);
+  const [nota, setNota] = useState("");
+  const [error, setError] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => { if (open) { setEmpleadoId(empleados.datos[0]?.id || ""); setPin(""); setImporte(""); setMotivo(MOTIVOS_RETIRADA[0]); setNota(""); setError(""); setGuardando(false); } }, [open]);
+  if (!open) return null;
+  const empleado = empleados.datos.find((e) => e.id === empleadoId);
+  const imp = r2(Number(String(importe).replace(",", ".")) || 0);
+  async function confirmar() {
+    if (!empleado) { setError("Selecciona un empleado."); return; }
+    if (pin.length !== 4) { setError("El PIN debe tener 4 dígitos."); return; }
+    if (empleado.pin && pin !== empleado.pin) { setError("PIN incorrecto."); return; }
+    if (imp <= 0) { setError("Indica el importe que se retira."); return; }
+    if (motivo === "Otro" && !nota.trim()) { setError("Explica el motivo en la nota."); return; }
+    if (imp > efectivoDisponible + 0.004 && !window.confirm(`Se retiran ${euros(imp)} pero en caja debería haber ${euros(efectivoDisponible)}. ¿Registrar igualmente?`)) return;
+    setGuardando(true);
+    try { await onConfirmar({ empleado, importe: imp, motivo, nota: nota.trim() }); }
+    catch (e) { setError("No se pudo guardar la retirada. Revisa la conexión."); setGuardando(false); }
+  }
+  return (
+    <Modal open={open} onClose={onClose} title="Retirada de efectivo">
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Empleado">
+          <select className={inputCls} value={empleadoId} onChange={(e) => setEmpleadoId(e.target.value)}>
+            {empleados.datos.map((e) => <option key={e.id} value={e.id}>{e.nombre}</option>)}
+          </select>
+        </Field>
+        <Field label="PIN de 4 dígitos">
+          <input type="password" inputMode="numeric" maxLength={4} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} className={cx(inputCls, "text-center text-lg tracking-widest")} />
+        </Field>
+        <Field label="Importe que se retira (€)">
+          <input inputMode="decimal" autoFocus className={cx(inputCls, "text-lg font-semibold")} placeholder="0,00" value={importe} onChange={(e) => setImporte(e.target.value)} />
+        </Field>
+        <Field label="Motivo">
+          <select className={inputCls} value={motivo} onChange={(e) => setMotivo(e.target.value)}>{MOTIVOS_RETIRADA.map((m) => <option key={m}>{m}</option>)}</select>
+        </Field>
+      </div>
+      <Field label={motivo === "Otro" ? "Nota (obligatoria)" : "Nota (opcional)"}>
+        <input className={inputCls} placeholder="Ej.: nº de ingreso, proveedor, quién se lo lleva…" value={nota} onChange={(e) => setNota(e.target.value)} />
+      </Field>
+      <p className="text-sm text-[#4B5563] mb-3">Efectivo que debería haber ahora en caja: <b>{euros(efectivoDisponible)}</b>{imp > 0 && <> · después de la retirada: <b>{euros(efectivoDisponible - imp)}</b></>}</p>
+      {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
+      <BotonPrimario icon={Banknote} onClick={confirmar} disabled={guardando}>{guardando ? "Guardando…" : `Registrar retirada${imp > 0 ? " de " + euros(imp) : ""}`}</BotonPrimario>
+    </Modal>
+  );
+}
+function ListaRetiradas({ caja, esSuper, onAnular }) {
+  const lista = Array.isArray(caja?.retiradas) ? caja.retiradas : [];
+  if (!lista.length) return null;
+  return (
+    <div className="mt-4">
+      <p className="text-[13px] font-semibold text-[#111827] mb-2">Retiradas de efectivo · {euros(totalRetiradas(caja))}</p>
+      <div className="space-y-1.5">
+        {lista.map((r) => (
+          <div key={r.id} className={cx("flex items-center justify-between gap-3 flex-wrap text-sm bg-[#F3F4F6] rounded-lg px-3 py-2", r.anulada && "opacity-60")}>
+            <span className="text-[#111827]">
+              <b className={r.anulada ? "line-through" : ""}>{euros(r.importe)}</b> · {r.motivo}{r.nota ? ` · ${r.nota}` : ""}
+              <span className="text-xs text-[#4B5563]"> · {r.empleadoNombre} · {r.fecha ? new Date(r.fecha).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }) : ""}</span>
+              {r.anulada && <span className="text-xs text-[#C64B3F]"> · anulada{r.anuladaPor ? " por " + r.anuladaPor : ""}</span>}
+            </span>
+            {esSuper && !r.anulada && onAnular && <button className="text-xs text-[#C64B3F] underline" onClick={() => onAnular(r)}>Anular</button>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Caja({ caja, ventas, empleados, esSuper, currentUser }) {
   const [modal, setModal] = useState(null); // "apertura" | "cierre" | null
+  const [modalRetirada, setModalRetirada] = useState(false);
 
   const hoyId = fechaId();
   const cajaHoy = caja.datos.find((c) => c.fecha === hoyId);
@@ -1213,7 +1292,25 @@ function Caja({ caja, ventas, empleados }) {
   const metodosHoy = [...new Set([...METODOS_PAGO, ...cobrosHoy.flatMap((v) => pagosDe(v).map((p) => p.metodo)).filter(Boolean)])];
   const desglosePago = Object.fromEntries(metodosHoy.map((m) => [m, porMetodo(m)]));
   const totalVentas = cobrosHoy.reduce((s, v) => s + (v.total || 0), 0);
-  const efectivoEsperado = (cajaHoy?.fondoInicial || 0) + ventasEfectivo;
+  const retiradasHoy = totalRetiradas(cajaHoy);
+  const efectivoEsperado = r2((cajaHoy?.fondoInicial || 0) + ventasEfectivo - retiradasHoy);
+
+  async function registrarRetirada({ empleado, importe, motivo, nota }) {
+    const r = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), importe, motivo, nota, empleadoId: empleado.id, empleadoNombre: empleado.nombre, fecha: new Date().toISOString(), registradoPor: currentUser?.email || "" };
+    await actualizarDoc("proshop_caja", hoyId, { retiradas: arrayUnion(r) });
+    setModalRetirada(false);
+  }
+  async function anularRetirada(r) {
+    if (!confirm(`¿Anular la retirada de ${euros(r.importe)} (${r.motivo})? Volverá a contar como efectivo en caja.`)) return;
+    const lista = (cajaHoy.retiradas || []).map((x) => x.id === r.id ? { ...x, anulada: true, anuladaPor: currentUser?.email || "", anuladaEn: new Date().toISOString() } : x);
+    const upd = { retiradas: lista };
+    // Si la caja ya está cerrada, se recalcula su cuadre.
+    if (cajaHoy.estado === "cerrada") {
+      const esperado = r2((cajaHoy.efectivoEsperado || 0) + (Number(r.importe) || 0));
+      Object.assign(upd, { efectivoEsperado: esperado, diferencia: r2((cajaHoy.efectivoContado || 0) - esperado), totalRetiradas: totalRetiradas({ retiradas: lista }) });
+    }
+    await actualizarDoc("proshop_caja", hoyId, upd);
+  }
 
   async function abrirCaja({ empleado, importe, conteo, notas }) {
     await guardarDocId("proshop_caja", hoyId, {
@@ -1230,7 +1327,7 @@ function Caja({ caja, ventas, empleados }) {
       estado: "cerrada",
       empleadoCierreId: empleado.id, empleadoCierreNombre: empleado.nombre,
       horaCierre: serverTimestamp(), notasCierre: notas,
-      efectivoContado: importe, conteoCierre: conteo, efectivoEsperado, diferencia,
+      efectivoContado: importe, conteoCierre: conteo, efectivoEsperado, diferencia, totalRetiradas: retiradasHoy,
       ventasEfectivo, ventasTarjeta, ventasBono, ventasBizum, ventasTransferencia, desglosePago, totalVentas, totalPendienteHoy,
     });
     setModal(null);
@@ -1243,7 +1340,7 @@ function Caja({ caja, ventas, empleados }) {
 
   return (
     <div>
-      <Cabecera titulo="Caja diaria" subtitulo="Apertura y cierre de caja, con arqueo de efectivo." />
+      <Cabecera titulo="Caja diaria" subtitulo="Apertura y cierre de caja, retiradas de efectivo y arqueo." />
 
       {!cajaHoy && (
         <Tarjeta className="p-8 text-center mb-8">
@@ -1266,13 +1363,17 @@ function Caja({ caja, ventas, empleados }) {
               </p>
               {cajaHoy.conteoApertura && <p className="text-xs text-[#4B5563] mt-1">Fondo: {textoConteo(cajaHoy.conteoApertura)}</p>}
             </div>
-            <BotonPrimario icon={Lock} onClick={() => setModal("cierre")}>Cerrar caja</BotonPrimario>
+            <div className="flex gap-2 flex-wrap">
+              <BotonSecundario icon={Banknote} onClick={() => setModalRetirada(true)}>Retirar efectivo</BotonSecundario>
+              <BotonPrimario icon={Lock} onClick={() => setModal("cierre")}>Cerrar caja</BotonPrimario>
+            </div>
           </div>
           <DesglosePago desglose={desglosePago} total={totalVentas} numVentas={cobrosHoy.length} pendiente={totalPendienteHoy} numPendientes={pendientesHoy.length} />
           <div className="mt-3 bg-[#F3F4F6] rounded-xl p-3.5 flex items-center justify-between">
-            <p className="text-sm font-semibold text-[#4B5563]">Efectivo esperado en caja (fondo + metálico)</p>
+            <p className="text-sm font-semibold text-[#4B5563]">Efectivo esperado en caja (fondo + metálico{retiradasHoy ? " − retiradas" : ""})</p>
             <p className="text-base font-semibold" style={{ color: PRIMARY }}>{euros(efectivoEsperado)}</p>
           </div>
+          <ListaRetiradas caja={cajaHoy} esSuper={esSuper} onAnular={anularRetirada} />
         </Tarjeta>
       )}
 
@@ -1287,10 +1388,14 @@ function Caja({ caja, ventas, empleados }) {
             </div>
             <BotonSecundario icon={Unlock} onClick={reabrirCaja}>Reabrir caja</BotonSecundario>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
             <div className="bg-[#F3F4F6] rounded-xl p-3.5">
               <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Fondo inicial</p>
               <p className="text-base font-semibold text-[#111827]">{euros(cajaHoy.fondoInicial)}</p>
+            </div>
+            <div className="bg-[#F3F4F6] rounded-xl p-3.5">
+              <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Retiradas de efectivo</p>
+              <p className="text-base font-semibold text-[#111827]">{euros(retiradasHoy)}</p>
             </div>
             <div className="bg-[#F3F4F6] rounded-xl p-3.5">
               <p className="text-[11px] font-semibold text-[#4B5563] mb-1">Efectivo esperado</p>
@@ -1305,6 +1410,7 @@ function Caja({ caja, ventas, empleados }) {
           <div className="mt-4"><DesglosePago desglose={desglosePago} total={totalVentas} numVentas={cobrosHoy.length} pendiente={totalPendienteHoy} numPendientes={pendientesHoy.length} /></div>
           {cajaHoy.conteoCierre && <p className="text-xs text-[#4B5563] mt-3">Efectivo contado: {textoConteo(cajaHoy.conteoCierre)}</p>}
           {cajaHoy.notasCierre && <p className="text-sm text-[#4B5563] mt-3">Notas: {cajaHoy.notasCierre}</p>}
+          <ListaRetiradas caja={cajaHoy} esSuper={esSuper} onAnular={anularRetirada} />
         </Tarjeta>
       )}
 
@@ -1315,7 +1421,7 @@ function Caja({ caja, ventas, empleados }) {
             <div key={c.id} className="flex items-center justify-between text-sm py-1.5 border-b border-[#E5E7EB] last:border-0">
               <span className="text-[#111827]">{fechaCorta(c.fecha)}</span>
               <span className="text-[#4B5563]">{c.estado === "cerrada" ? "Cerrada" : "Abierta"}</span>
-              <span className="text-[#4B5563] text-xs hidden sm:block">{c.desglosePago ? Object.entries(c.desglosePago).filter(([, v]) => v > 0).map(([m, v]) => `${nombreMetodo(m)} ${euros(v)}`).join(" · ") : (c.totalVentas != null ? `Total ${euros(c.totalVentas)}` : "")}</span>
+              <span className="text-[#4B5563] text-xs hidden sm:block">{c.desglosePago ? Object.entries(c.desglosePago).filter(([, v]) => v > 0).map(([m, v]) => `${nombreMetodo(m)} ${euros(v)}`).join(" · ") : (c.totalVentas != null ? `Total ${euros(c.totalVentas)}` : "")}{totalRetiradas(c) > 0 ? ` · Retirado ${euros(totalRetiradas(c))}` : ""}</span>
               {c.estado === "cerrada" ? <ResumenDiferencia diferencia={c.diferencia || 0} /> : <Badge tone="ambar">Sin cerrar</Badge>}
             </div>
           ))}
@@ -1328,6 +1434,7 @@ function Caja({ caja, ventas, empleados }) {
         empleados={empleados} efectivoEsperado={efectivoEsperado}
         onConfirmar={modal === "apertura" ? abrirCaja : cerrarCaja}
       />
+      <ModalRetirada open={modalRetirada} onClose={() => setModalRetirada(false)} empleados={empleados} efectivoDisponible={efectivoEsperado} onConfirmar={registrarRetirada} />
     </div>
   );
 }
@@ -5759,6 +5866,7 @@ function Informes({ ventas, productos, caja, entradas, seccionInicial = "resumen
           <Kpi titulo="Dinero cobrado" valor={euros(R.cobrado)} detalle={`${R.numCobros} cobros${R.pagadoConBono ? ` · además ${euros(R.pagadoConBono)} pagados con bono regalo` : ""}`} />
           <Kpi titulo="Pendiente de cobro (hoy)" valor={euros(R.pendienteTotal)} tono={R.pendienteTotal ? "ambar" : undefined} detalle={`${R.numPendientes} ventas fiadas sin cobrar (todas las fechas)`} />
           <Kpi titulo="Descuadre de caja" valor={euros(R.descuadre)} tono={Math.abs(R.descuadre) > 0.009 ? "rojo" : "verde"} detalle={R.cajasSinCerrar ? `${R.cajasSinCerrar} día(s) sin cerrar la caja` : "Suma de diferencias en los cierres"} />
+          <Kpi titulo="Retiradas de efectivo" valor={euros(R.retiradas)} detalle={`${R.numRetiradas} retiradas de caja en el periodo`} />
           <Kpi titulo="Stock valorado" valor={euros(R.valorStockCoste)} detalle={`A precio de coste · a PVP ${euros(R.valorStockVenta)}`} />
         </div>
         {(R.productosSinCoste.length > 0 || R.prodSinCoste > 0 || R.negativos > 0 || R.cajasSinCerrar > 0 || inf.bajoMinimo.length > 0) && (
@@ -5831,8 +5939,11 @@ function Informes({ ventas, productos, caja, entradas, seccionInicial = "resumen
         filas={inf.devoluciones} totales={{ importe: suma(inf.devoluciones, "importe") }} vacio="No hay devoluciones en este periodo." />}
 
       {ver("caja") && <TablaInforme titulo="Cierres de caja" descripcion="Diferencia = efectivo contado − efectivo esperado. En rojo, los días que no cuadró." nombreCSV={`caja_${sufijo}`}
-        columnas={[C("Día", "fecha", "fecha"), C("Estado", "estado", undefined, { valor: (f) => (f.estado === "cerrada" ? "Cerrada" : "Sin cerrar"), color: (f) => (f.estado !== "cerrada" ? "text-[#A97B24]" : "") }), C("Abrió", "abre"), C("Cerró", "cierra"), C("Fondo", "fondo", "eur"), C("Esperado", "esperado", "eur"), C("Contado", "contado", "eur"), C("Diferencia", "diferencia", "eur", { color: (f) => (Math.abs(Number(f.diferencia) || 0) > 0.009 ? "text-[#C64B3F] font-semibold" : "") }), C("Cobrado", "total", "eur")]}
-        filas={inf.cajas} totales={{ diferencia: R.descuadre, total: suma(inf.cajas, "total") }} vacio="No se abrió la caja en este periodo." />}
+        columnas={[C("Día", "fecha", "fecha"), C("Estado", "estado", undefined, { valor: (f) => (f.estado === "cerrada" ? "Cerrada" : "Sin cerrar"), color: (f) => (f.estado !== "cerrada" ? "text-[#A97B24]" : "") }), C("Abrió", "abre"), C("Cerró", "cierra"), C("Fondo", "fondo", "eur"), C("Retiradas", "retiradas", "eur"), C("Esperado", "esperado", "eur"), C("Contado", "contado", "eur"), C("Diferencia", "diferencia", "eur", { color: (f) => (Math.abs(Number(f.diferencia) || 0) > 0.009 ? "text-[#C64B3F] font-semibold" : "") }), C("Cobrado", "total", "eur")]}
+        filas={inf.cajas} totales={{ retiradas: R.retiradas, diferencia: R.descuadre, total: suma(inf.cajas, "total") }} vacio="No se abrió la caja en este periodo." />}
+      {ver("caja") && <TablaInforme titulo="Retiradas de efectivo" descripcion="Dinero sacado de la caja (ingresos en banco, pagos, etc.). Las anuladas no cuentan." nombreCSV={`retiradas-efectivo_${sufijo}`}
+        columnas={[C("Fecha", "fecha", "fechahora"), C("Importe", "importe", "eur"), C("Motivo", "motivo"), C("Nota", "nota"), C("Empleado", "empleado")]}
+        filas={inf.retiradas} totales={{ importe: R.retiradas }} vacio="No hay retiradas de efectivo en este periodo." />}
 
       {ver("compras") && (<>
         <TablaInforme titulo="Compras por proveedor" descripcion="Entradas de mercancía registradas (importes sin IVA)." nombreCSV={`compras-por-proveedor_${sufijo}`} barra="coste"
@@ -5919,7 +6030,7 @@ export default function App() {
           {vista === "mi_tareas" && userRole === "superadmin" && <MisTareasVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "diario" && userRole === "superadmin" && <DiarioVista db={db} F={MI_AGENDA_F} area="Proshop" ink="#1f2a33" soft="#5C6C62" />}
           {vista === "ventas" && <TPV productos={productos} categorias={categorias} empleados={empleados} clientes={clientes} ofertas={ofertas} bonos={bonos} />}
-          {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} />}
+          {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} esSuper={userRole === "superadmin"} currentUser={currentUser} />}
           {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} empleados={empleados} />}
           {vista === "pendientes" && <VentasPendientes ventas={ventas} />}
           {vista === "clientes" && <Clientes clientes={clientes} ventas={ventas} userRole={userRole} />}
