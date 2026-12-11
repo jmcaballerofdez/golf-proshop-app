@@ -9,7 +9,8 @@
     "jsbarcode": "^3.12.3",
     "lucide-react": "^1.23.0",
     "react": "^18.2.0",
-    "react-dom": "^18.2.0"
+    "react-dom": "^18.2.0",
+    "read-excel-file": "^9.3.25"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",

@@ -3201,7 +3201,122 @@ function RegistroBonos({ bonos }) {
 
 // Crear, ver y desactivar bonos: superadmin, responsable de recepción y recepcionistas.
 const ROLES_BONOS = ["superadmin", "responsable_recepcion", "recepcion", "proshop"];
+// ─── Importación única de los bonos regalo de Golf Manager ──────────
+// Cada bono se guarda con ID fijo "gm-bono-{ID}", así que repetir la
+// importación no duplica nada (los ya importados se saltan).
+function clienteDeBonoGm(b, clientes) {
+  const gm = String(b.clienteGm);
+  const porId = clientes.find((c) => c.id === "gm-" + gm || String(c.idGolfManager || "").trim() === gm);
+  if (porId) return porId;
+  const n = normTxt(b.cliente).replace(/\s+/g, " ");
+  const porNombre = clientes.filter((c) => normTxt(c.nombre).replace(/\s+/g, " ") === n);
+  return porNombre.length === 1 ? porNombre[0] : null;
+}
+// Lee el Excel de bonos exportado de Golf Manager (Bono.xlsx). Solo bonos activos,
+// no eliminados y con saldo. El archivo se lee en el navegador: no se sube a ningún sitio.
+async function leerBonosGmExcel(file) {
+  const { readSheet } = await import("read-excel-file/universal-single-thread");
+  const filas = await readSheet(file);
+  const cab = (filas[0] || []).map((h) => normTxt(h));
+  const col = (n) => cab.indexOf(normTxt(n));
+  const c = { id: col("ID"), cli: col("Cliente"), nom: col("clientName"), saldo: col("Saldo"), act: col("Activo"), elim: col("Eliminado"), obs: col("Observaciones"), desde: col("Desde"), alta: col("Fecha de creación") };
+  if (c.id < 0 || c.cli < 0 || c.nom < 0 || c.saldo < 0) throw new Error("El Excel no tiene las columnas de bonos de Golf Manager (ID, Cliente, clientName, Saldo).");
+  const fechaTxt = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : v ? String(v).slice(0, 10) : "");
+  return filas.slice(1).map((r) => ({
+    idGm: r[c.id], clienteGm: r[c.cli], cliente: String(r[c.nom] || "").replace(/\s+/g, " ").trim(),
+    saldo: r2(Number(String(r[c.saldo] ?? "").replace(",", ".")) || 0),
+    activo: c.act < 0 || Number(r[c.act]) === 1, eliminado: c.elim >= 0 && Number(r[c.elim]) === 1,
+    notas: c.obs >= 0 && r[c.obs] ? String(r[c.obs]).replace(/_x000D_/g, "").replace(/\s+/g, " ").trim() : "",
+    fecha: fechaTxt((c.desde >= 0 && r[c.desde]) || (c.alta >= 0 && r[c.alta])),
+  })).filter((b) => b.idGm != null && b.idGm !== "" && b.activo && !b.eliminado && b.saldo > 0.004);
+}
+function ImportarBonosGm({ open, onClose, bonos, clientes }) {
+  const [guardando, setGuardando] = useState(false);
+  const [hecho, setHecho] = useState(null);
+  const [lista, setLista] = useState(null);
+  useEffect(() => { if (open) { setGuardando(false); setHecho(null); setLista(null); } }, [open]);
+  async function elegirArchivo(e) {
+    const file = e.target.files?.[0]; e.target.value = "";
+    if (!file) return;
+    try { setLista(await leerBonosGmExcel(file)); setHecho(null); }
+    catch (err) { alert("No se pudo leer el Excel: " + (err?.message || err)); }
+  }
+  const ya = new Set(bonos.datos.map((b) => b.id));
+  const filas = (lista || []).map((b) => ({ b, cliente: clienteDeBonoGm(b, clientes.datos), importado: ya.has("gm-bono-" + b.idGm) }));
+  const pendientes = filas.filter((f) => !f.importado && f.cliente);
+  const sinCliente = filas.filter((f) => !f.importado && !f.cliente);
+  const total = pendientes.reduce((s, f) => s + f.b.saldo, 0);
+  if (!open) return null;
+  async function importar() {
+    if (!pendientes.length) return;
+    if (pendientes.length > 450) { alert("Son demasiados bonos para una sola vez (máx. 450)."); return; }
+    if (!confirm(`¿Crear ${pendientes.length} bonos regalo por un total de ${euros(total)}?`)) return;
+    setGuardando(true);
+    try {
+      const lote = writeBatch(db);
+      const ahora = new Date().toISOString(), por = auth.currentUser?.email || "";
+      for (const { b, cliente } of pendientes) {
+        const nota = `Saldo traspasado de Golf Manager (bono nº ${b.idGm}${b.fecha ? ", del " + fechaCorta(b.fecha) : ""})`;
+        lote.set(docClub(COL_BONOS, "gm-bono-" + b.idGm), {
+          codigo: "GM-" + b.idGm, nombre: "Bono regalo proshop",
+          clienteId: cliente.id, clienteNombre: cliente.nombre || b.cliente, numeroSocio: cliente.numeroSocio || "",
+          importeInicial: b.saldo, saldo: b.saldo, fechaCaducidad: "", notas: [b.notas, nota].filter(Boolean).join(" · "), activo: true,
+          origen: "golfmanager", idBonoGolfManager: String(b.idGm), fechaOriginal: b.fecha,
+          movimientos: [{ tipo: "alta", importe: b.saldo, fecha: ahora, por, nota }],
+          creadoEn: serverTimestamp(),
+        });
+      }
+      await lote.commit();
+      setHecho(pendientes.length);
+    } catch (e) {
+      const sinPermiso = String(e?.code || e?.message || "").includes("permission");
+      alert(sinPermiso ? "No se pudieron importar: tu sesión no tiene permiso. Cierra sesión, vuelve a entrar y prueba de nuevo." : "No se pudieron importar los bonos: " + (e?.message || e));
+    }
+    setGuardando(false);
+  }
+  return (
+    <Modal open={open} onClose={onClose} title="Importar bonos de Golf Manager">
+      <div className="text-sm">
+        <p className="text-[#4B5563] mb-3">Elige el Excel de bonos exportado de Golf Manager (Bono.xlsx). Se crearán los bonos activos con saldo, cada uno en la ficha de su cliente (se busca por el ID de Golf Manager y, si no, por el nombre). Si lo repites, no se duplica nada.</p>
+        <label className="inline-flex items-center gap-2 px-4 py-2 mb-4 rounded-xl border border-[#E5E7EB] bg-white text-sm font-medium text-[#111827] cursor-pointer hover:bg-[#F3F4F6]">
+          <Upload size={16} /> {lista ? "Elegir otro Excel" : "Elegir Excel"}
+          <input type="file" accept=".xlsx" className="hidden" onChange={elegirArchivo} />
+        </label>
+        {hecho != null && <p className="mb-3 p-3 rounded-xl bg-[#E8F5EC] text-[#2E7D4F]">Hecho: se han creado {hecho} bonos regalo.</p>}
+        {lista && <>
+        <p className="text-[#4B5563] mb-3">
+          {lista.length} bonos con saldo en el Excel · <b className="text-[#111827]">{pendientes.length}</b> listos para importar ({euros(total)})
+          {filas.length - pendientes.length - sinCliente.length > 0 && <> · {filas.length - pendientes.length - sinCliente.length} ya importados</>}
+          {sinCliente.length > 0 && <> · <b className="text-[#C64B3F]">{sinCliente.length} sin cliente en la app</b></>}
+        </p>
+        {sinCliente.length > 0 && (
+          <div className="mb-3 p-3 rounded-xl bg-[#FDECEA] text-[#8A2C22]">
+            <p className="font-medium mb-1">No encuentro estos clientes en la app (no se importarán):</p>
+            {sinCliente.map(({ b }) => <p key={b.idGm}>{b.cliente} (ID Golf Manager {b.clienteGm}) · {euros(b.saldo)}</p>)}
+            <p className="text-xs mt-1">Da de alta al cliente (o importa los clientes de Golf Manager) y vuelve a pulsar «Importar de Golf Manager»: solo se crearán los que falten.</p>
+          </div>
+        )}
+        <div className="max-h-72 overflow-y-auto border border-[#E5E7EB] rounded-xl mb-4">
+          <table className="w-full text-xs">
+            <tbody>
+              {filas.map(({ b, cliente, importado }) => (
+                <tr key={b.idGm} className="border-b border-[#F0F1F3] last:border-0">
+                  <td className="px-3 py-1.5 text-[#111827]">{b.cliente}{cliente && normTxt(cliente.nombre) !== normTxt(b.cliente) && <span className="text-[#4B5563]"> → {cliente.nombre}</span>}</td>
+                  <td className="px-3 py-1.5 whitespace-nowrap font-semibold">{euros(b.saldo)}</td>
+                  <td className="px-3 py-1.5 whitespace-nowrap">{importado ? <Badge tone="neutral">Ya importado</Badge> : cliente ? <Badge tone="verde">Se importa</Badge> : <Badge tone="rojo">Sin cliente</Badge>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <BotonPrimario icon={Gift} onClick={importar} disabled={guardando || !pendientes.length}>{guardando ? "Importando…" : pendientes.length ? `Importar ${pendientes.length} bonos` : "Nada que importar"}</BotonPrimario>
+        </>}
+      </div>
+    </Modal>
+  );
+}
 function BonosRegalo({ bonos, clientes, esSuper }) {
+  const [importarGm, setImportarGm] = useState(false);
   const [nuevo, setNuevo] = useState(false);
   const [abiertoId, setAbiertoId] = useState(null);
   const [filtro, setFiltro] = useState("");
@@ -3215,6 +3330,7 @@ function BonosRegalo({ bonos, clientes, esSuper }) {
   return (
     <div>
       <Cabecera titulo="Bonos regalo" subtitulo="Saldo regalado a clientes concretos. Pulsa en un bono para añadirle saldo, desactivarlo o eliminarlo.">
+        {esSuper && <BotonSecundario icon={Download} onClick={() => setImportarGm(true)}>Importar de Golf Manager</BotonSecundario>}
         {esSuper && <BotonPrimario icon={Plus} onClick={() => setNuevo(true)}>Nuevo bono</BotonPrimario>}
       </Cabecera>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-5">
@@ -3265,6 +3381,7 @@ function BonosRegalo({ bonos, clientes, esSuper }) {
       </Tarjeta>
       </>}
       <ModalNuevoBono open={nuevo && esSuper} onClose={() => setNuevo(false)} clientes={clientes} />
+      <ImportarBonosGm open={importarGm && esSuper} onClose={() => setImportarGm(false)} bonos={bonos} clientes={clientes} />
       <Modal open={!!abierto} onClose={() => setAbiertoId(null)} title={abierto ? `Bono «${abierto.nombre}»` : ""}>
         {abierto && (
           <div className="text-sm">
