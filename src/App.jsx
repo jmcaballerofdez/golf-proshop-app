@@ -5471,6 +5471,7 @@ function Inventarios({ productos, categorias, inventarios, programas, userRole, 
   const [filtro, setFiltro] = useState("pendientes");
   const [modalNuevo, setModalNuevo] = useState(false);
   const [modalProg, setModalProg] = useState(false);
+  const [modalGm, setModalGm] = useState(false);
   const lista = inventarios.datos.slice().sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
   const visibles = lista.filter((i) => filtro === "todos" || (filtro === "pendientes" ? i.estado === "pendiente" : i.estado !== "pendiente"));
   const inv = abierto && inventarios.datos.find((i) => i.id === abierto);
@@ -5491,6 +5492,7 @@ function Inventarios({ productos, categorias, inventarios, programas, userRole, 
     <div>
       <Cabecera titulo="Inventario" subtitulo="Recuentos de stock: semanal aleatorio cada lunes, por familia, por sección, por productos sueltos o completos.">
         {esSuper && <div className="flex gap-2 flex-wrap">
+          <BotonSecundario onClick={() => setModalGm(true)} icon={Upload}>Importar conteo de Golf Manager</BotonSecundario>
           <BotonSecundario onClick={() => setModalProg(true)} icon={Calendar}>Programar</BotonSecundario>
           <BotonPrimario onClick={() => setModalNuevo(true)}>Nuevo recuento</BotonPrimario>
         </div>}
@@ -5522,7 +5524,7 @@ function Inventarios({ productos, categorias, inventarios, programas, userRole, 
           <Tarjeta key={i.id} className="p-4 cursor-pointer" onClick={() => setAbierto(i.id)}>
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
-                <p className="font-semibold text-[#111827]">{i.tipo === "aleatorio" ? "🔀 " : i.tipo === "productos" ? "🏷️ " : "📦 "}{i.titulo}</p>
+                <p className="font-semibold text-[#111827]">{i.tipo === "aleatorio" ? "🔀 " : i.tipo === "productos" ? "🏷️ " : i.tipo === "importado" ? "📥 " : "📦 "}{i.titulo}</p>
                 <p className="text-xs text-[#4B5563]">{fechaInv(i.fecha)} · {r.total} productos · {r.contados} contados{i.contadoPor ? " · por " + i.contadoPor : ""}</p>
               </div>
               <div className="flex items-center gap-2">
@@ -5535,12 +5537,118 @@ function Inventarios({ productos, categorias, inventarios, programas, userRole, 
       </div>
 
       <ModalNuevoRecuento open={modalNuevo} onClose={() => setModalNuevo(false)} productos={productos} familias={familias} />
+      <ImportarConteoGm open={modalGm && esSuper} onClose={() => setModalGm(false)} productos={productos} currentUser={currentUser} onCreado={(id) => id && setAbierto(id)} />
       <ModalProgramarInventario open={modalProg} onClose={() => setModalProg(false)} familias={familias} semanal={semanal} />
     </div>
   );
 }
 
 function eurInv(v) { return (Number(v) || 0).toLocaleString("es-ES", { style: "currency", currency: "EUR" }); }
+
+// ── Importar un conteo hecho en Golf Manager ─────────────────────────
+// Lee el Excel «Línea de inventario» exportado de Golf Manager (columnas
+// Producto, productName, Código de barras, Conteo, Eliminado). Busca cada
+// artículo por código de barras (y, si no, por nombre exacto) y crea un
+// recuento ya «Contado» solo con esos productos: al pulsar «Aplicar ajustes
+// de stock» se corrigen ellos y el resto de productos no se toca.
+// El archivo se lee en el navegador: no se sube a ningún sitio.
+const codigoGm = (v) => normCodigo(String(v ?? "").trim().split(/\s+/)[0]);
+async function leerConteoGmExcel(file) {
+  const { readSheet } = await import("read-excel-file/universal-single-thread");
+  const filas = await readSheet(file);
+  const cab = (filas[0] || []).map((h) => normTxt(h));
+  const col = (n) => cab.indexOf(normTxt(n));
+  const c = { prod: col("Producto"), nom: col("productName"), cod: col("Código de barras"), n: col("Conteo"), elim: col("Eliminado") };
+  if (c.n < 0 || (c.cod < 0 && c.nom < 0)) throw new Error("El Excel no tiene las columnas del inventario de Golf Manager (Código de barras, productName, Conteo).");
+  const grupos = new Map();
+  for (const r of filas.slice(1)) {
+    if (c.elim >= 0 && Number(r[c.elim]) === 1) continue;
+    const codigo = c.cod >= 0 ? codigoGm(r[c.cod]) : "";
+    const nombre = c.nom >= 0 ? String(r[c.nom] ?? "").replace(/\s+/g, " ").trim() : "";
+    const idGm = c.prod >= 0 ? String(r[c.prod] ?? "") : "";
+    if (!codigo && !nombre) continue;
+    const k = idGm || codigo || normTxt(nombre);
+    const g = grupos.get(k) || { codigo, nombre, cantidad: 0 };
+    g.cantidad += Number(String(r[c.n] ?? "").replace(",", ".")) || 0;
+    if (!g.codigo) g.codigo = codigo;
+    grupos.set(k, g);
+  }
+  return [...grupos.values()];
+}
+function productoDeConteoGm(g, productos) {
+  const porCodigo = g.codigo && productos.find((p) => normCodigo(p.codigoBarras) === g.codigo);
+  if (porCodigo) return porCodigo;
+  const n = normTxt(g.nombre).replace(/\s+/g, " ");
+  const porNombre = n ? productos.filter((p) => normTxt(p.nombre).replace(/\s+/g, " ") === n) : [];
+  return porNombre.length === 1 ? porNombre[0] : null;
+}
+function ImportarConteoGm({ open, onClose, productos, currentUser, onCreado }) {
+  const [lista, setLista] = useState(null);
+  const [archivo, setArchivo] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => { if (open) { setLista(null); setArchivo(""); setGuardando(false); } }, [open]);
+  if (!open) return null;
+  async function elegirArchivo(e) {
+    const file = e.target.files?.[0]; e.target.value = "";
+    if (!file) return;
+    try { setLista(await leerConteoGmExcel(file)); setArchivo(file.name); }
+    catch (err) { alert("No se pudo leer el Excel: " + (err?.message || err)); }
+  }
+  // Une las líneas que acaban en el mismo producto de la app (suma lo contado).
+  const porProd = new Map(), sinProducto = [];
+  for (const g of lista || []) {
+    const p = productoDeConteoGm(g, productos.datos);
+    if (!p) { sinProducto.push(g); continue; }
+    const x = porProd.get(p.id) || { p, cantidad: 0 };
+    x.cantidad += g.cantidad;
+    porProd.set(p.id, x);
+  }
+  const filas = [...porProd.values()].sort((a, b) => (a.p.nombre || "").localeCompare(b.p.nombre || "", "es"));
+  const conDif = filas.filter((f) => f.cantidad !== (Number(f.p.stockActual) || 0));
+  async function crear() {
+    if (!filas.length) return;
+    setGuardando(true);
+    try {
+      const items = filas.map(({ p, cantidad }) => ({ ...itemsDe([p])[0], contado: cantidad }));
+      const ref = await crearDoc(INV_COL, { tipo: "importado", titulo: "Conteo importado de Golf Manager" + (archivo ? ` (${archivo})` : ""), fecha: fechaId(), estado: "cerrado", contadoPor: currentUser?.email || "", cerradoEn: serverTimestamp(), items });
+      onCreado?.(ref?.id);
+      onClose();
+    } catch (e) { alert("No se pudo crear el recuento: " + (e?.message || e)); setGuardando(false); }
+  }
+  return (
+    <Modal open={open} onClose={onClose} title="Importar conteo de Golf Manager">
+      <div className="text-sm text-[#4B5563] mb-4">
+        <p className="mb-3">Elige el Excel de inventario exportado de Golf Manager («Línea de inventario»). Se crea un recuento con <b>solo esos artículos</b> y lo contado; luego revisas las diferencias y pulsas «Aplicar ajustes de stock». Los productos que no estén en el Excel se quedan como están.</p>
+        <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#F3F4F6] text-[#111827] font-medium cursor-pointer">
+          <Upload size={16} strokeWidth={2.25} /> {archivo ? "Elegir otro Excel" : "Elegir Excel"}
+          <input type="file" accept=".xlsx" className="hidden" onChange={elegirArchivo} />
+        </label>
+      </div>
+      {lista && <>
+        <p className="text-sm text-[#111827] mb-2"><b>{filas.length}</b> productos encontrados en la app · <b>{conDif.length}</b> cambian de stock</p>
+        {sinProducto.length > 0 && (
+          <div className="bg-[#FFFBEB] border border-[#FDE68A] text-[#92400E] rounded-xl p-3 text-sm mb-3">
+            <p className="font-medium mb-1">No encuentro estos artículos en la app (no se tocarán):</p>
+            <div className="max-h-40 overflow-y-auto">{sinProducto.map((g, i) => <p key={i}>{g.nombre || "—"}{g.codigo ? ` · ${g.codigo}` : ""} · {g.cantidad} uds</p>)}</div>
+          </div>
+        )}
+        <div className="border border-[#E5E7EB] rounded-xl max-h-72 overflow-y-auto mb-4">
+          <table className="w-full text-sm">
+            <thead><tr className="text-left text-[11px] uppercase text-[#4B5563] border-b border-[#E5E7EB]"><th className="px-3 py-2">Producto</th><th className="px-3 py-2 text-right">Ahora</th><th className="px-3 py-2 text-right">Contado</th></tr></thead>
+            <tbody>{filas.map(({ p, cantidad }) => { const ahora = Number(p.stockActual) || 0; return (
+              <tr key={p.id} className="border-b border-[#F0F1F3] last:border-0">
+                <td className="px-3 py-1.5">{p.nombre}</td>
+                <td className="px-3 py-1.5 text-right text-[#4B5563]">{ahora}</td>
+                <td className={cx("px-3 py-1.5 text-right font-medium", cantidad !== ahora ? "text-[#C64B3F]" : "text-[#111827]")}>{cantidad}</td>
+              </tr>
+            ); })}</tbody>
+          </table>
+        </div>
+        <BotonPrimario onClick={crear} disabled={guardando || !filas.length}>{guardando ? "Creando…" : `Crear recuento con ${filas.length} productos`}</BotonPrimario>
+      </>}
+    </Modal>
+  );
+}
 
 function ModalNuevoRecuento({ open, onClose, productos, familias }) {
   const [tipo, setTipo] = useState("familia");
