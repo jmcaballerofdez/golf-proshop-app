@@ -2093,6 +2093,73 @@ async function numerarTicketYUsarBonos(usos, fecha, empleadoNombre) {
     return { numero, saldos };
   });
 }
+// Descuenta saldo de bonos para un ticket que ya tiene número (cobro de una venta pendiente).
+async function usarBonosEnTicket(usos, numero, empleadoNombre) {
+  if (!usos.length) return {};
+  return runTransaction(db, async (tx) => {
+    const leidos = [];
+    for (const u of usos) { const ref = docClub(COL_BONOS, u.bonoId); leidos.push([ref, await tx.get(ref), u]); }
+    const saldos = {};
+    for (const [ref, snap, u] of leidos) {
+      if (!snap.exists()) throw new Error("El bono regalo ya no existe.");
+      const b = snap.data();
+      if (!bonoUsable(b)) throw new Error(`El bono «${b.nombre || ""}» no se puede usar (caducado, agotado o desactivado).`);
+      const saldo = Number(b.saldo) || 0;
+      if (u.importe > saldo + 0.004) throw new Error(`Saldo insuficiente en el bono «${b.nombre || ""}»: le quedan ${euros(saldo)}.`);
+      saldos[u.bonoId] = r2(saldo - u.importe);
+      tx.update(ref, { saldo: saldos[u.bonoId], actualizadoEn: serverTimestamp(),
+        movimientos: arrayUnion({ tipo: "uso", importe: r2(u.importe), numeroTicket: numero, fecha: new Date().toISOString(), empleado: empleadoNombre || "", por: auth.currentUser?.email || "", saldoDespues: saldos[u.bonoId] }) });
+    }
+    return saldos;
+  });
+}
+// Anula entera una venta pendiente de pago: ticket de anulación (serie de devoluciones),
+// la venta deja de deberse y el stock vuelve. Igual que «Anular» del historial.
+async function anularVentaPendiente(venta, motivo, empleado) {
+  const items = venta.items || [];
+  const numero = await siguienteNumeroDoc("devolucion", new Date());
+  const lineas = items.map((it, i) => ({ it, i, q: udsPorDevolver(venta, i), c: Number(it.cantidad) || 1 })).filter((l) => l.q > 0)
+    .map((l) => ({ ...l, base: r2((Number(l.it.baseImponible) || 0) * l.q / l.c), cuota: r2((Number(l.it.cuotaIVA) || 0) * l.q / l.c), subtotal: r2((Number(l.it.subtotal) || 0) * l.q / l.c) }));
+  const base = r2(lineas.reduce((s, l) => s + l.base, 0)), cuota = r2(lineas.reduce((s, l) => s + l.cuota, 0));
+  const ref = await crearDoc("proshop_ventas", {
+    numeroTicket: numero, tipoDoc: "devolucion",
+    devolucionDe: { id: venta.id, numeroTicket: venta.numeroTicket },
+    motivoDevolucion: motivo, empleadoId: empleado?.id || "", empleadoNombre: empleado?.nombre || "—",
+    metodoPago: PENDIENTE_PAGO,
+    ...(venta.clienteId ? { clienteId: venta.clienteId, clienteNombre: venta.clienteNombre || "", numeroSocio: venta.numeroSocio || "" } : {}),
+    baseImponibleTotal: -base, cuotaIVATotal: -cuota, total: -r2(base + cuota),
+    items: lineas.map((l) => ({ productoId: l.it.productoId || "", nombre: l.it.nombre, cantidad: -l.q, precioUnitarioSinIVA: Number(l.it.precioUnitarioSinIVA) || 0, porcentajeIVA: l.it.porcentajeIVA, baseImponible: -l.base, cuotaIVA: -l.cuota, subtotal: -l.subtotal })),
+  });
+  await actualizarDoc("proshop_ventas", venta.id, {
+    unidadesDevueltas: items.map((it) => Number(it.cantidad) || 0), estadoDevolucion: "total",
+    devoluciones: [...(venta.devoluciones || []), { id: ref.id, numeroTicket: numero }],
+    pendiente: false, anuladaPendiente: true,
+  });
+  for (const l of lineas) {
+    if (!l.it.productoId) continue;
+    try {
+      await actualizarDoc("proshop_productos", l.it.productoId, { stockActual: increment(l.q) });
+      await crearDoc("proshop_movimientosStock", { productoId: l.it.productoId, tipo: "devolucion", cantidad: l.q, motivo: `Anulación ${numero} (ticket ${venta.numeroTicket})`, empleadoId: empleado?.id || "" });
+    } catch (e) { console.warn("stock anulación:", e); }
+  }
+  return numero;
+}
+// «Llevar al TPV» desde cualquier pantalla (pendientes, ficha de cliente…).
+const llevarPendienteAlTPV = (venta) => window.dispatchEvent(new CustomEvent("proshop:pendiente-tpv", { detail: venta }));
+// Firma para saber si la venta cambió en el TPV (productos, cantidades, importes, cliente).
+// (Los importes se comparan con margen de céntimos por el redondeo del precio unitario.)
+function firmaVenta(items, clienteId) {
+  const m = {};
+  for (const it of items) { const k = it.productoId || it.nombre; m[k] = m[k] || { c: 0, s: 0 }; m[k].c += Number(it.cantidad) || 0; m[k].s += Number(it.subtotal) || 0; }
+  return { clienteId: clienteId || "", m };
+}
+function mismaVenta(a, b) {
+  if (a.clienteId !== b.clienteId) return false;
+  const ks = new Set([...Object.keys(a.m), ...Object.keys(b.m)]);
+  for (const k of ks) { const x = a.m[k], y = b.m[k]; if (!x || !y || x.c !== y.c || Math.abs(x.s - y.s) > 0.01 * Math.max(1, x.c)) return false; }
+  return true;
+}
+
 // Devuelve importe a un bono (devoluciones de ventas pagadas con bono).
 async function devolverABono(bonoId, importe, numero) {
   await updateDoc(docClub(COL_BONOS, bonoId), { saldo: increment(r2(importe)), actualizadoEn: serverTimestamp(),
@@ -2419,7 +2486,7 @@ function FiltrosTPV({ filtros, setFiltros, opciones, abierto, setAbierto, numFil
   );
 }
 
-function TPV({ productos, categorias, empleados, clientes, ofertas, bonos }) {
+function TPV({ productos, categorias, empleados, clientes, ofertas, bonos, ventaPendiente, onPendienteCargada }) {
   const fiscal = useDatosFiscales();
   const [ultimaVenta, setUltimaVenta] = useState(null);
   const [carrito, setCarrito] = useState([]); // [{producto, cantidad}]
@@ -2436,6 +2503,8 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos }) {
   const [editPrecio, setEditPrecio] = useState(null); // id del producto cuyo precio se está cambiando en el ticket
   const [ajustes, setAjustes] = useState({}); // { [productoId]: { precioPVP, dtoTipo, dtoValor } }
   const [dtoTicket, setDtoTicket] = useState({ tipo: "porcentaje", valor: "" });
+  // Venta pendiente que se está cobrando/modificando: { venta, firma }
+  const [editando, setEditando] = useState(null);
 
   const [filtros, setFiltros] = useState(FILTROS_TPV_VACIO);
   const [masFiltros, setMasFiltros] = useState(false);
@@ -2467,6 +2536,34 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos }) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // Carga en el ticket una venta pendiente de pago, con los precios a los que se vendió.
+  useEffect(() => {
+    if (!ventaPendiente || productos.cargando) return;
+    const v = ventaPendiente;
+    onPendienteCargada?.();
+    if (!v.pendiente) { alert(`La venta ${v.numeroTicket} ya no está pendiente.`); return; }
+    const carritoNuevo = [], ajustesNuevos = {};
+    for (const it of v.items || []) {
+      const cant = Number(it.cantidad) || 1;
+      const prod = productos.datos.find((p) => p.id === it.productoId)
+        || { id: it.productoId || "x-" + Math.random().toString(36).slice(2, 8), nombre: it.nombre, precioVentaSinIVA: Number(it.precioUnitarioSinIVA) || 0, porcentajeIVA: Number(it.porcentajeIVA) || 0, sinFicha: true };
+      const ya = carritoNuevo.find((l) => l.producto.id === prod.id);
+      if (ya) { ya.cantidad += cant; continue; }
+      carritoNuevo.push({ producto: prod, cantidad: cant });
+      const pvpVendido = r2((Number(it.subtotal) || 0) / cant);
+      if (Math.abs(pvpVendido - r2(precioDe(prod).precioConIVA)) > 0.004) ajustesNuevos[prod.id] = { dtoTipo: "porcentaje", precioPVP: pvpVendido };
+    }
+    setUltimaVenta(null); setCarrito(carritoNuevo); setAjustes(ajustesNuevos); setDtoTicket({ tipo: "porcentaje", valor: "" });
+    setCliente(clientes.datos.find((c) => c.id === v.clienteId) || (v.clienteId ? { id: v.clienteId, nombre: v.clienteNombre || "", numeroSocio: v.numeroSocio || "" } : null));
+    setNotas(v.notas || ""); setFormas(FORMAS_INICIO); setPestana("ticket");
+    if (v.empleadoId && empleados.datos.some((e) => e.id === v.empleadoId)) setEmpleadoId(v.empleadoId);
+    setEditando({ venta: v, firma: firmaVenta(v.items || [], v.clienteId) });
+  }, [ventaPendiente, productos.cargando]);
+  function cancelarEdicion() {
+    if (!confirm("¿Dejar de cobrar esta venta pendiente? Seguirá pendiente como estaba.")) return;
+    setEditando(null); nuevaVenta();
+  }
+
   function añadir(p) {
     setCarrito((c) => {
       const existe = c.find((l) => l.producto.id === p.id);
@@ -2483,7 +2580,7 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos }) {
   }
   // Deja la caja lista para la siguiente venta: ticket vacío y buscador con el cursor.
   function nuevaVenta() {
-    setUltimaVenta(null); setCarrito([]); setCliente(null); setNotas(""); setBusqueda("");
+    setEditando(null); setUltimaVenta(null); setCarrito([]); setCliente(null); setNotas(""); setBusqueda("");
     setFormas(FORMAS_INICIO); quitarAjustes(); setPestana("ticket");
     setTimeout(() => document.getElementById("tpv-buscar")?.focus(), 50);
   }
@@ -2545,8 +2642,33 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos }) {
   async function cobrar() {
     if (lineas.length === 0 || guardando) return;
     if (errorPago) { alert(errorPago); return; }
-    setGuardando(true);
     const empleado = empleados.datos.find((e) => e.id === empleadoId);
+    // ── Cobro de una venta pendiente traída al TPV ──
+    let original = null;
+    if (editando) {
+      const v = editando.venta;
+      const firmaAhora = firmaVenta(lineas.map((l) => ({ productoId: l.producto.id, cantidad: l.cantidad, subtotal: l.subtotal })), cliente?.id);
+      const sinCambios = mismaVenta(firmaAhora, editando.firma);
+      if (sinCambios && esPendiente) { alert("No has cambiado nada y sigue como pendiente de pago: no hay nada que guardar."); return; }
+      if (sinCambios) {
+        // Mismo ticket: solo se cobra.
+        setGuardando(true);
+        try {
+          const usos = Object.values(pagosCalc.reduce((m, f) => { const b = bonoDeSel(f.sel); if (b) (m[b.id] = m[b.id] || { bonoId: b.id, importe: 0 }).importe = r2(m[b.id].importe + f.imp); return m; }, {}));
+          const saldos = await usarBonosEnTicket(usos, v.numeroTicket, empleado?.nombre);
+          const pagos = pagosCalc.map((f) => { const b = bonoDeSel(f.sel); return b ? { metodo: METODO_BONO, importe: f.imp, bonoId: b.id, bonoNombre: b.nombre || "", saldoDespues: saldos[b.id] ?? null } : { metodo: f.sel, importe: f.imp }; });
+          const cambios = { pendiente: false, metodoPago: [...new Set(pagos.map((p) => p.metodo))].join(" + "), pagos, pagadoEn: serverTimestamp(), fueFiada: true, cobradoPorId: empleadoId, cobradoPorNombre: empleado?.nombre || "", ...(notas.trim() !== (v.notas || "") ? { notas: notas.trim() } : {}) };
+          await actualizarDoc("proshop_ventas", v.id, cambios);
+          setUltimaVenta({ ...v, ...cambios, notas: notas.trim(), pagadoEn: new Date() });
+          setEditando(null); setCarrito([]); setCliente(null); setNotas(""); setFormas(FORMAS_INICIO); quitarAjustes(); setPestana("ticket");
+        } catch (e) { alert(String(e?.message || "").includes("bono") ? e.message : "No se pudo cobrar la venta. Revisa la conexión."); }
+        setGuardando(false);
+        return;
+      }
+      if (!confirm(`Has modificado la venta ${v.numeroTicket}.\n\nAl guardar se emite un ticket nuevo y el ${v.numeroTicket} queda anulado con un ticket de anulación (el stock se corrige solo).\n\n¿Continuar?`)) return;
+      original = v;
+    }
+    setGuardando(true);
     // Usos de bono agrupados por bono.
     const usos = Object.values(pagosCalc.reduce((m, f) => {
       const b = esPendiente ? null : bonoDeSel(f.sel);
@@ -2590,11 +2712,23 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos }) {
         } : {}),
       })),
     };
+    if (original) { datosVenta.sustituyeA = { id: original.id, numeroTicket: original.numeroTicket }; if (!esPendiente) datosVenta.fueFiada = true; }
     const refVenta = await crearDoc("proshop_ventas", datosVenta);
     setUltimaVenta({ ...datosVenta, id: refVenta.id, creadoEn: new Date() });
     for (const l of lineas) {
-      await actualizarDoc("proshop_productos", l.producto.id, { stockActual: increment(-l.cantidad) });
-      await crearDoc("proshop_movimientosStock", { productoId: l.producto.id, tipo: "venta", cantidad: -l.cantidad, motivo: `Venta #${numeroTicket}`, empleadoId });
+      if (l.producto.sinFicha) continue;
+      try {
+        await actualizarDoc("proshop_productos", l.producto.id, { stockActual: increment(-l.cantidad) });
+        await crearDoc("proshop_movimientosStock", { productoId: l.producto.id, tipo: "venta", cantidad: -l.cantidad, motivo: `Venta #${numeroTicket}`, empleadoId });
+      } catch (e) { console.warn("stock venta:", e); }
+    }
+    if (original) {
+      try {
+        const numAnul = await anularVentaPendiente(original, `Modificada en el TPV antes de cobrar: sustituida por ${numeroTicket}`, empleado);
+        await actualizarDoc("proshop_ventas", original.id, { sustituidaPor: { id: refVenta.id, numeroTicket } });
+        await actualizarDoc("proshop_ventas", refVenta.id, { sustituyeA: { id: original.id, numeroTicket: original.numeroTicket, anulacion: numAnul } });
+      } catch (e) { alert(`La venta nueva ${numeroTicket} se ha guardado, pero no se pudo anular la pendiente ${original.numeroTicket}. Anúlala desde el Historial de ventas.`); }
+      setEditando(null);
     }
     setCarrito([]);
     setCliente(null);
@@ -2608,6 +2742,12 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos }) {
   return (
     <div>
       <Cabecera titulo="Ventas (TPV)" subtitulo="Registro rápido de ventas con IVA desglosado." />
+      {editando && (
+        <div className="mb-4 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+          <p className="text-sm text-[#92400E]"><b>Cobrando la venta pendiente {editando.venta.numeroTicket}</b>{editando.venta.clienteNombre ? ` de ${editando.venta.clienteNombre}` : ""} · {euros(editando.venta.total)}. Puedes añadir, quitar o cambiar productos y precios antes de cobrar. Si no cambias nada se cobra el mismo ticket; si la modificas se emite uno nuevo y el anterior queda anulado.</p>
+          <BotonSecundario icon={X} onClick={cancelarEdicion}>Dejar pendiente</BotonSecundario>
+        </div>
+      )}
       <Modal open={!!ultimaVenta} onClose={() => setUltimaVenta(null)} title={ultimaVenta ? `✅ Venta cobrada · ${ultimaVenta.numeroTicket}` : ""}>
         {ultimaVenta && <div className="text-sm">
           <p className="text-[#4B5563]">Total <b className="text-[#111827]">{euros(ultimaVenta.total)}</b> · {ultimaVenta.metodoPago}</p>
@@ -2757,7 +2897,7 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos }) {
           </div>
 
           <div className="mt-4">
-            <BotonPrimario icon={Receipt} onClick={cobrar} disabled={lineas.length === 0 || guardando || (!!errorPago && !esPendiente)}>{guardando ? "Guardando…" : metodoPago === PENDIENTE_PAGO ? "Guardar como pendiente de pago" : "Cobrar y guardar ticket"}</BotonPrimario>
+            <BotonPrimario icon={Receipt} onClick={cobrar} disabled={lineas.length === 0 || guardando || (!!errorPago && !esPendiente)}>{guardando ? "Guardando…" : metodoPago === PENDIENTE_PAGO ? (editando ? "Guardar cambios (sigue pendiente)" : "Guardar como pendiente de pago") : editando ? `Cobrar venta pendiente` : "Cobrar y guardar ticket"}</BotonPrimario>
           </div>
         </Tarjeta>
       </div>
@@ -2789,6 +2929,7 @@ function SaldarPendiente({ venta }) {
         {METODOS_PAGO.map((m) => <option key={m} value={m}>{nombreMetodo(m)}</option>)}
       </select>
       <button onClick={saldar} disabled={guardando} className="px-3 py-1 rounded-lg text-sm font-medium text-white disabled:opacity-50" style={{ background: PRIMARY }}>{guardando ? "Guardando…" : "Marcar como pagada"}</button>
+      <button onClick={() => llevarPendienteAlTPV(venta)} className="px-3 py-1 rounded-lg text-sm font-medium border border-[#2563EB] text-[#2563EB] bg-white hover:bg-[#EFF3FE] inline-flex items-center gap-1"><ShoppingCart size={14} /> Llevar al TPV (modificar y cobrar)</button>
     </div>
   );
 }
@@ -6179,6 +6320,12 @@ export default function App() {
 
 function AppProshop({ currentUser, userRole }) {
   const [vista, setVista] = useState("panel");
+  const [pendienteTPV, setPendienteTPV] = useState(null);
+  useEffect(() => {
+    const h = (e) => { setPendienteTPV(e.detail); setVista("ventas"); window.scrollTo(0, 0); };
+    window.addEventListener("proshop:pendiente-tpv", h);
+    return () => window.removeEventListener("proshop:pendiente-tpv", h);
+  }, []);
   const [sidebarAbierto, setSidebarAbierto] = useState(false);
 
   const empleados = useColeccion("proshop_empleados", "nombre", "asc");
@@ -6226,7 +6373,7 @@ function AppProshop({ currentUser, userRole }) {
           {vista === "mi_agenda" && userRole === "superadmin" && <MiAgendaVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "mi_tareas" && userRole === "superadmin" && <MisTareasVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "diario" && userRole === "superadmin" && <DiarioVista db={db} F={MI_AGENDA_F} area="Proshop" ink="#1f2a33" soft="#5C6C62" />}
-          {vista === "ventas" && <TPV productos={productos} categorias={categorias} empleados={empleados} clientes={clientes} ofertas={ofertas} bonos={bonos} />}
+          {vista === "ventas" && <TPV productos={productos} categorias={categorias} empleados={empleados} clientes={clientes} ofertas={ofertas} bonos={bonos} ventaPendiente={pendienteTPV} onPendienteCargada={() => setPendienteTPV(null)} />}
           {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} esSuper={userRole === "superadmin"} currentUser={currentUser} />}
           {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} empleados={empleados} />}
           {vista === "pendientes" && <VentasPendientes ventas={ventas} />}
