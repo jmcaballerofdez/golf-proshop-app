@@ -122,8 +122,9 @@ const COL_BONOS = "proshop_bonos";
 // Formas de pago de una venta. Las ventas antiguas (sin "pagos") tienen una sola.
 const pagosDe = (v) => (Array.isArray(v?.pagos) && v.pagos.length ? v.pagos : [{ metodo: v?.metodoPago, importe: Number(v?.total) || 0 }]);
 const bonoCaducado = (b) => !!b?.fechaCaducidad && b.fechaCaducidad < fechaId();
-const bonoUsable = (b) => !!b && b.activo !== false && (Number(b.saldo) || 0) > 0.004 && !bonoCaducado(b);
+const bonoUsable = (b) => !!b && !b.eliminado && b.activo !== false && (Number(b.saldo) || 0) > 0.004 && !bonoCaducado(b);
 function estadoBono(b) {
+  if (b.eliminado) return { label: "Eliminado", tone: "rojo" };
   if (b.activo === false) return { label: "Desactivado", tone: "neutral" };
   if (bonoCaducado(b)) return { label: "Caducado", tone: "rojo" };
   if ((Number(b.saldo) || 0) <= 0.004) return { label: "Agotado", tone: "neutral" };
@@ -2086,7 +2087,7 @@ async function numerarTicketYUsarBonos(usos, fecha, empleadoNombre) {
       if (u.importe > saldo + 0.004) throw new Error(`Saldo insuficiente en el bono «${b.nombre || ""}»: le quedan ${euros(saldo)}.`);
       saldos[u.bonoId] = r2(saldo - u.importe);
       tx.update(ref, { saldo: saldos[u.bonoId], actualizadoEn: serverTimestamp(),
-        movimientos: arrayUnion({ tipo: "uso", importe: r2(u.importe), numeroTicket: numero, fecha: new Date().toISOString(), empleado: empleadoNombre || "" }) });
+        movimientos: arrayUnion({ tipo: "uso", importe: r2(u.importe), numeroTicket: numero, fecha: new Date().toISOString(), empleado: empleadoNombre || "", por: auth.currentUser?.email || "", saldoDespues: saldos[u.bonoId] }) });
     }
     tx.set(refC, { ultimo: sig, serie, anio, actualizadoEn: serverTimestamp() }, { merge: true });
     return { numero, saldos };
@@ -2095,7 +2096,7 @@ async function numerarTicketYUsarBonos(usos, fecha, empleadoNombre) {
 // Devuelve importe a un bono (devoluciones de ventas pagadas con bono).
 async function devolverABono(bonoId, importe, numero) {
   await updateDoc(docClub(COL_BONOS, bonoId), { saldo: increment(r2(importe)), actualizadoEn: serverTimestamp(),
-    movimientos: arrayUnion({ tipo: "devolucion", importe: r2(importe), numeroTicket: numero, fecha: new Date().toISOString() }) });
+    movimientos: arrayUnion({ tipo: "devolucion", importe: r2(importe), numeroTicket: numero, fecha: new Date().toISOString(), por: auth.currentUser?.email || "" }) });
 }
 
 // Botonera de documentos de una venta (imprimir, ver, email, WhatsApp, factura)
@@ -2872,7 +2873,7 @@ function ModalNuevoBono({ open, onClose, clientes, clienteInicial = null }) {
         clienteId: cliente.id, clienteNombre: cliente.nombre || "", numeroSocio: cliente.numeroSocio || "",
         importeInicial: importe, saldo: importe,
         fechaCaducidad: f.fechaCaducidad || "", notas: f.notas.trim(), activo: true,
-        movimientos: [{ tipo: "alta", importe, fecha: new Date().toISOString() }],
+        movimientos: [{ tipo: "alta", importe, fecha: new Date().toISOString(), por: auth.currentUser?.email || "", nota: f.notas.trim() }],
       });
       onClose();
     } catch (e) {
@@ -2927,14 +2928,112 @@ function RecargaBono({ bono }) {
     </div>
   );
 }
+// Eliminar = se quita de la lista y deja de poder usarse, pero el bono y todo su
+// registro de movimientos se conservan (se pueden ver en «Eliminados» y en el registro).
 async function eliminarBono(bono) {
   const usos = (bono.movimientos || []).filter((m) => m.tipo === "uso").length;
-  const aviso = usos
-    ? `El bono «${bono.nombre}» de ${bono.clienteNombre} ya se ha usado en ${usos} compra(s). Si lo eliminas, desaparece con su historial y, si se devuelve alguna de esas compras, el dinero no podrá volver a este bono.\n\n¿Eliminarlo definitivamente?`
-    : `¿Eliminar definitivamente el bono «${bono.nombre}» de ${bono.clienteNombre} (saldo ${euros(bono.saldo)})?`;
-  if (!confirm(aviso)) return false;
-  try { await borrarDoc(COL_BONOS, bono.id); return true; }
-  catch (e) { alert("No se pudo eliminar el bono. Revisa la conexión.\n" + (e?.message || e)); return false; }
+  const motivo = prompt(`¿Eliminar el bono «${bono.nombre}» de ${bono.clienteNombre} (saldo ${euros(bono.saldo)})?${usos ? `\nSe ha usado en ${usos} compra(s).` : ""}\n\nEscribe el motivo y pulsa Aceptar (el registro de movimientos se conserva):`, "");
+  if (motivo === null) return false;
+  try {
+    await updateDoc(docClub(COL_BONOS, bono.id), {
+      eliminado: true, activo: false, eliminadoEn: serverTimestamp(), eliminadoPor: auth.currentUser?.email || "", actualizadoEn: serverTimestamp(),
+      movimientos: arrayUnion({ tipo: "eliminado", importe: 0, nota: motivo.trim(), saldoDespues: Number(bono.saldo) || 0, fecha: new Date().toISOString(), por: auth.currentUser?.email || "" }),
+    });
+    return true;
+  } catch (e) { alert("No se pudo eliminar el bono. Revisa la conexión.\n" + (e?.message || e)); return false; }
+}
+async function cambiarActivoBono(bono) {
+  const activar = bono.activo === false;
+  await updateDoc(docClub(COL_BONOS, bono.id), {
+    activo: activar, actualizadoEn: serverTimestamp(),
+    movimientos: arrayUnion({ tipo: activar ? "activado" : "desactivado", importe: 0, fecha: new Date().toISOString(), por: auth.currentUser?.email || "" }),
+  });
+}
+async function recuperarBono(bono) {
+  if (!confirm(`¿Recuperar el bono «${bono.nombre}» de ${bono.clienteNombre}? Volverá a estar activo con saldo ${euros(bono.saldo)}.`)) return;
+  await updateDoc(docClub(COL_BONOS, bono.id), {
+    eliminado: false, activo: true, actualizadoEn: serverTimestamp(),
+    movimientos: arrayUnion({ tipo: "recuperado", importe: 0, fecha: new Date().toISOString(), por: auth.currentUser?.email || "" }),
+  });
+}
+
+// ─── Registro de movimientos de bonos ───────────────────────────────
+const TIPOS_MOV_BONO = { alta: "Alta del bono", recarga: "Saldo añadido", uso: "Compra", devolucion: "Devolución", desactivado: "Desactivado", activado: "Reactivado", eliminado: "Eliminado", recuperado: "Recuperado" };
+const signoMov = (t) => (t === "uso" ? -1 : t === "alta" || t === "recarga" || t === "devolucion" ? 1 : 0);
+// Todos los movimientos de todos los bonos, con el saldo que quedó tras cada uno.
+function movimientosBonos(bonos) {
+  const out = [];
+  for (const b of bonos) {
+    const movs = [...(b.movimientos || [])].sort((x, y) => String(x.fecha || "").localeCompare(String(y.fecha || "")));
+    let saldo = 0;
+    for (const m of movs) {
+      const imp = signoMov(m.tipo) * (Number(m.importe) || 0);
+      saldo = r2(saldo + imp);
+      out.push({ bonoId: b.id, bono: b.nombre || "", codigo: b.codigo || "", cliente: b.clienteNombre || "", numeroSocio: b.numeroSocio || "",
+        fecha: m.fecha ? new Date(m.fecha) : null, dia: String(m.fecha || "").slice(0, 10), tipo: m.tipo, tipoTxt: TIPOS_MOV_BONO[m.tipo] || "Ajuste",
+        importe: imp, saldo: m.saldoDespues != null ? Number(m.saldoDespues) : saldo, ticket: m.numeroTicket || "", nota: m.nota || "",
+        quien: [m.empleado, m.por].filter(Boolean).join(" · ") });
+    }
+  }
+  return out.sort((x, y) => (y.fecha || 0) - (x.fecha || 0));
+}
+function RegistroBonos({ bonos }) {
+  const [buscar, setBuscar] = useState("");
+  const [tipo, setTipo] = useState("");
+  const [desde, setDesde] = useState("");
+  const [hasta, setHasta] = useState("");
+  const todos = useMemo(() => movimientosBonos(bonos.datos), [bonos.datos]);
+  const t = normTxt(buscar);
+  const filas = todos.filter((m) => (!tipo || m.tipo === tipo) && (!desde || m.dia >= desde) && (!hasta || m.dia <= hasta)
+    && (!t || normTxt([m.bono, m.codigo, m.cliente, m.numeroSocio, m.ticket, m.nota, m.quien].join(" ")).includes(t)));
+  const entra = filas.reduce((s, m) => s + (m.importe > 0 ? m.importe : 0), 0), sale = filas.reduce((s, m) => s + (m.importe < 0 ? -m.importe : 0), 0);
+  function excel() {
+    descargarCSV(`movimientos-bonos-${fechaId()}`, [
+      { titulo: "Fecha", clave: "fecha" }, { titulo: "Movimiento", clave: "tipoTxt" }, { titulo: "Bono", clave: "bono" }, { titulo: "Código", clave: "codigo" },
+      { titulo: "Cliente", clave: "cliente" }, { titulo: "Nº socio", clave: "numeroSocio" }, { titulo: "Importe", clave: "importe" }, { titulo: "Saldo después", clave: "saldo" },
+      { titulo: "Ticket", clave: "ticket" }, { titulo: "Nota", clave: "nota" }, { titulo: "Quién", clave: "quien" },
+    ], filas);
+  }
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-3 mb-4">
+        <div className="relative flex-1 min-w-[220px]">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+          <input className={cx(inputCls, "pl-9")} placeholder="Buscar por cliente, bono, código, ticket o persona" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
+        </div>
+        <select className={cx(inputCls, "w-auto")} value={tipo} onChange={(e) => setTipo(e.target.value)}>
+          <option value="">Todos los movimientos</option>
+          {Object.entries(TIPOS_MOV_BONO).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+        <label className="text-sm text-[#4B5563] flex items-center gap-1.5">Desde <input type="date" className={cx(inputCls, "w-auto")} value={desde} onChange={(e) => setDesde(e.target.value)} /></label>
+        <label className="text-sm text-[#4B5563] flex items-center gap-1.5">Hasta <input type="date" className={cx(inputCls, "w-auto")} value={hasta} onChange={(e) => setHasta(e.target.value)} /></label>
+        <BotonSecundario icon={Download} onClick={excel}>Excel</BotonSecundario>
+      </div>
+      <p className="text-sm text-[#4B5563] mb-3">{filas.length} movimientos · entradas de saldo <b className="text-[#2E7D4F]">{euros(entra)}</b> · gastado en compras <b className="text-[#C64B3F]">{euros(sale)}</b></p>
+      <Tarjeta className="overflow-x-auto">
+        <table className="w-full text-sm min-w-[860px]">
+          <thead className="text-left"><tr className="border-b border-[#E5E7EB]">
+            {["Fecha", "Movimiento", "Bono", "Cliente", "Importe", "Saldo después", "Detalle"].map((h) => <th key={h} className="px-4 py-3 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">{h}</th>)}
+          </tr></thead>
+          <tbody>
+            {filas.slice(0, 500).map((m, i) => (
+              <tr key={i} className="border-b border-[#F0F1F3] last:border-0">
+                <td className="px-4 py-2.5 whitespace-nowrap text-[#4B5563]">{m.fecha ? m.fecha.toLocaleString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"}</td>
+                <td className="px-4 py-2.5 text-[#111827]">{m.tipoTxt}</td>
+                <td className="px-4 py-2.5"><p className="text-[#111827]">{m.bono}</p><p className="text-xs text-[#6B7280]">{m.codigo}</p></td>
+                <td className="px-4 py-2.5 text-[#111827]">{m.cliente}</td>
+                <td className={cx("px-4 py-2.5 font-semibold whitespace-nowrap", m.importe < 0 ? "text-[#C64B3F]" : m.importe > 0 ? "text-[#2E7D4F]" : "text-[#9CA3AF]")}>{m.importe ? (m.importe > 0 ? "+" : "−") + euros(Math.abs(m.importe)) : "—"}</td>
+                <td className="px-4 py-2.5 whitespace-nowrap text-[#111827]">{euros(m.saldo)}</td>
+                <td className="px-4 py-2.5 text-xs text-[#4B5563]">{[m.ticket && "Ticket " + m.ticket, m.nota, m.quien].filter(Boolean).join(" · ") || "—"}</td>
+              </tr>
+            ))}
+            {filas.length === 0 && <tr><td colSpan={7} className="px-5 py-8 text-center text-[#4B5563]">No hay movimientos con esos filtros.</td></tr>}
+          </tbody>
+        </table>
+        {filas.length > 500 && <p className="px-5 py-3 text-xs text-[#4B5563] border-t border-[#E5E7EB]">Se muestran los 500 más recientes; el Excel lleva todos.</p>}
+      </Tarjeta>
+    </div>
+  );
 }
 
 // Crear, ver y desactivar bonos: superadmin, responsable de recepción y recepcionistas.
@@ -2944,9 +3043,10 @@ function BonosRegalo({ bonos, clientes, esSuper }) {
   const [abiertoId, setAbiertoId] = useState(null);
   const [filtro, setFiltro] = useState("");
   const [ver, setVer] = useState("activos");
+  const [pestana, setPestana] = useState("bonos");
   const abierto = abiertoId && bonos.datos.find((b) => b.id === abiertoId);
   const t = normTxt(filtro);
-  const lista = bonos.datos.filter((b) => (ver === "todos" || bonoUsable(b)) && (!t || normTxt(b.clienteNombre).includes(t) || normTxt(b.nombre).includes(t) || normTxt(b.codigo).includes(t) || normTxt(b.numeroSocio).includes(t)));
+  const lista = bonos.datos.filter((b) => (ver === "eliminados" ? b.eliminado : !b.eliminado && (ver === "todos" || bonoUsable(b))) && (!t || normTxt(b.clienteNombre).includes(t) || normTxt(b.nombre).includes(t) || normTxt(b.codigo).includes(t) || normTxt(b.numeroSocio).includes(t)));
   const activos = bonos.datos.filter(bonoUsable);
   const saldoVivo = activos.reduce((s, b) => s + (Number(b.saldo) || 0), 0);
   return (
@@ -2958,6 +3058,12 @@ function BonosRegalo({ bonos, clientes, esSuper }) {
         <TarjetaStat titulo="Bonos activos" valor={activos.length} Icon={Gift} />
         <TarjetaStat titulo="Saldo pendiente de usar" valor={euros(saldoVivo)} Icon={Wallet} />
       </div>
+      <div className="flex gap-2 mb-4">
+        {[["bonos", "Bonos"], ["registro", "Registro de movimientos"]].map(([k, l]) => (
+          <button key={k} onClick={() => setPestana(k)} className={cx("px-4 py-2 rounded-full text-sm font-medium", pestana === k ? "bg-[#2563EB] text-white" : "bg-[#F3F4F6] text-[#111827]")}>{l}</button>
+        ))}
+      </div>
+      {pestana === "registro" ? <RegistroBonos bonos={bonos} /> : <>
       <div className="flex flex-wrap items-center gap-3 mb-4">
         <div className="relative flex-1 min-w-[220px]">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
@@ -2966,6 +3072,7 @@ function BonosRegalo({ bonos, clientes, esSuper }) {
         <select className={cx(inputCls, "w-auto")} value={ver} onChange={(e) => setVer(e.target.value)}>
           <option value="activos">Solo con saldo</option>
           <option value="todos">Todos (también agotados y caducados)</option>
+          <option value="eliminados">Eliminados</option>
         </select>
       </div>
       <Tarjeta className="overflow-x-auto">
@@ -2993,6 +3100,7 @@ function BonosRegalo({ bonos, clientes, esSuper }) {
           </tbody>
         </table>
       </Tarjeta>
+      </>}
       <ModalNuevoBono open={nuevo && esSuper} onClose={() => setNuevo(false)} clientes={clientes} />
       <Modal open={!!abierto} onClose={() => setAbiertoId(null)} title={abierto ? `Bono «${abierto.nombre}»` : ""}>
         {abierto && (
@@ -3000,20 +3108,22 @@ function BonosRegalo({ bonos, clientes, esSuper }) {
             <p className="text-[#4B5563] mb-1">Código <b className="text-[#111827]">{abierto.codigo}</b> · Cliente <b className="text-[#111827]">{abierto.clienteNombre}</b></p>
             <p className="text-[#4B5563] mb-3">Importe {euros(abierto.importeInicial)} · Saldo <b style={{ color: PRIMARY }}>{euros(abierto.saldo)}</b>{abierto.fechaCaducidad ? ` · Caduca el ${fechaCorta(abierto.fechaCaducidad)}` : " · Sin caducidad"}</p>
             {abierto.notas && <p className="text-[#4B5563] mb-3">Notas: {abierto.notas}</p>}
-            {esSuper && <RecargaBono bono={abierto} />}
+            {esSuper && !abierto.eliminado && <RecargaBono bono={abierto} />}
+            {abierto.eliminado && <p className="text-sm text-[#C64B3F] mb-3">Bono eliminado{abierto.eliminadoPor ? " por " + abierto.eliminadoPor : ""}. Se conserva su registro.</p>}
             <p className="text-[13px] font-medium text-[#111827] mb-2">Movimientos</p>
             <div className="space-y-1.5 mb-4 max-h-64 overflow-y-auto">
               {[...(abierto.movimientos || [])].reverse().map((m, i) => (
                 <div key={i} className="flex justify-between gap-2 border-b border-[#F0F1F3] pb-1.5 last:border-0">
-                  <span className="text-[#111827]">{m.tipo === "alta" ? "Alta del bono" : m.tipo === "uso" ? `Compra ${m.numeroTicket || ""}` : m.tipo === "devolucion" ? `Devolución ${m.numeroTicket || ""}` : m.tipo === "recarga" ? `Saldo añadido${m.nota ? " · " + m.nota : ""}` : "Ajuste"}<span className="text-xs text-[#4B5563]"> · {m.fecha ? new Date(m.fecha).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : ""}</span></span>
-                  <span className={cx("font-medium whitespace-nowrap", m.tipo === "uso" ? "text-[#C64B3F]" : "text-[#2E7D4F]")}>{m.tipo === "uso" ? "-" : "+"}{euros(m.importe)}</span>
+                  <span className="text-[#111827]">{TIPOS_MOV_BONO[m.tipo] || "Ajuste"}{m.numeroTicket ? " " + m.numeroTicket : ""}{m.nota ? " · " + m.nota : ""}<span className="text-xs text-[#4B5563]"> · {m.fecha ? new Date(m.fecha).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : ""}{(m.empleado || m.por) ? " · " + [m.empleado, m.por].filter(Boolean).join(" · ") : ""}</span></span>
+                  <span className={cx("font-medium whitespace-nowrap", m.tipo === "uso" ? "text-[#C64B3F]" : "text-[#2E7D4F]")}>{signoMov(m.tipo) === 0 ? "" : signoMov(m.tipo) < 0 ? "-" : "+"}{signoMov(m.tipo) === 0 ? "—" : euros(m.importe)}</span>
                 </div>
               ))}
             </div>
             {esSuper && (
               <div className="flex gap-2 flex-wrap">
-                <BotonSecundario onClick={() => actualizarDoc(COL_BONOS, abierto.id, { activo: abierto.activo === false })}>{abierto.activo === false ? "Volver a activar" : "Desactivar bono"}</BotonSecundario>
-                <button onClick={async () => { if (await eliminarBono(abierto)) setAbiertoId(null); }} className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-medium text-[#C64B3F] border border-[#F3C5C0] hover:bg-[#FDECEA]"><Trash2 size={15} /> Eliminar bono</button>
+                {abierto.eliminado ? <BotonSecundario onClick={() => recuperarBono(abierto)}>Recuperar bono</BotonSecundario> : <>
+                <BotonSecundario onClick={() => cambiarActivoBono(abierto)}>{abierto.activo === false ? "Volver a activar" : "Desactivar bono"}</BotonSecundario>
+                <button onClick={async () => { if (await eliminarBono(abierto)) setAbiertoId(null); }} className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-medium text-[#C64B3F] border border-[#F3C5C0] hover:bg-[#FDECEA]"><Trash2 size={15} /> Eliminar bono</button></>}
               </div>
             )}
           </div>
