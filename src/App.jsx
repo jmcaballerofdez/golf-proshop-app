@@ -895,7 +895,10 @@ function UltimasVentas({ ventas }) {
 
 function Panel({ ventas, productos, fichajes, categorias, onAbrirVentas, cajaHoy, onIrCaja }) {
   const hoy = new Date().toDateString();
-  const ventasHoy = ventas.datos.filter((v) => v.creadoEn?.toDate?.().toDateString() === hoy);
+  // Las anulaciones de ventas que estaban pendientes de pago (fiadas otro día y luego
+  // modificadas o anuladas) no restan de lo vendido hoy: ese dinero nunca entró en caja.
+  const anulaFiado = (v) => esDevolucion(v) && v.metodoPago === PENDIENTE_PAGO;
+  const ventasHoy = ventas.datos.filter((v) => v.creadoEn?.toDate?.().toDateString() === hoy && !anulaFiado(v));
   const totalHoy = ventasHoy.reduce((s, v) => s + (v.total || 0), 0);
   const numVentasHoy = ventasHoy.filter((v) => !esDevolucion(v)).length;
   const ticketMedio = numVentasHoy ? totalHoy / numVentasHoy : 0;
