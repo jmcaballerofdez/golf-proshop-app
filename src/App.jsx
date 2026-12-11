@@ -15,7 +15,7 @@ import { TIPOS_DESCUENTO, ALCANCES, alcanceDe, productosDe, estadoCampana, aplic
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { PERIODOS, rangoPeriodo, calcularInforme, resumenVentas, aCSV, diaId } from "./informes.js";
 import { getStorage, ref as refStorage, uploadBytes, getDownloadURL } from "firebase/storage";
-import { BookOpen,
+import { BookOpen, ScanBarcode, Undo2, FileSpreadsheet,
   Calendar, LayoutDashboard, Clock, Package, ShoppingCart, Tag, Users,
   Plus, Pencil, Trash2, X, Menu, LogIn, LogOut, KeyRound,
   Minus, Trash, Receipt, AlertTriangle,
@@ -4936,23 +4936,222 @@ function ModalProgramarInventario({ open, onClose, familias, semanal }) {
   );
 }
 
+// Pitido corto al leer con la pistola (agudo = bien, grave = no encontrado).
+let audioInv = null;
+function pitido(ok = true) {
+  try {
+    audioInv = audioInv || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioInv.createOscillator(), g = audioInv.createGain();
+    o.type = ok ? "sine" : "square"; o.frequency.value = ok ? 1500 : 260; g.gain.value = 0.07;
+    o.connect(g); g.connect(audioInv.destination);
+    o.start(); o.stop(audioInv.currentTime + (ok ? 0.08 : 0.3));
+  } catch { /* sin sonido */ }
+}
+// Código de barras en SVG (texto) para las hojas impresas.
+function svgCodigoBarras(codigo, alto = 30) {
+  const c = normCodigo(codigo); if (!c) return "";
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const opts = { height: alto, width: 1.3, margin: 0, fontSize: 10, textMargin: 1, displayValue: true, background: "#ffffff" };
+  try { JsBarcode(svg, c, { ...opts, format: formatoCodigo(c) }); }
+  catch { try { JsBarcode(svg, c, { ...opts, format: "CODE128" }); } catch { return ""; } }
+  return svg.outerHTML;
+}
+// Datos completos de cada línea del recuento (lo guardado + la ficha actual del producto).
+function filasRecuento(items, prodPorId) {
+  return items.map((x) => {
+    const p = prodPorId.get(x.id) || {};
+    const iva = Number(p.porcentajeIVA) || 0;
+    const dif = x.contado != null ? x.contado - (Number(x.stockSistema) || 0) : null;
+    return {
+      id: x.id, familia: x.categoria || p.categoria || "Sin familia", nombre: x.nombre || p.nombre || "",
+      marca: marcaDe(p), color: p.color || "", talla: p.talla || "", proveedor: p.proveedor || "",
+      codigo: normCodigo(x.codigo || p.codigoBarras), precio: Number(x.precio) || 0, pvp: r2((Number(x.precio) || 0) * (1 + iva / 100)),
+      coste: Number(p.precioCoste) || 0, sistema: Number(x.stockSistema) || 0, contado: x.contado, dif,
+      valorDif: dif != null ? r2(dif * (Number(x.precio) || 0)) : null, fueraDeLista: !!x.fueraDeLista,
+    };
+  });
+}
+const VER_RECUENTO = { todos: "Todos", sin: "Sin contar", contados: "Contados", dif: "Con diferencia" };
+const pasaVer = (ver) => (x) => ver === "todos" || (ver === "sin" ? x.contado == null : ver === "contados" ? x.contado != null : x.contado != null && x.contado !== (Number(x.stockSistema ?? x.sistema) || 0));
+
+function ModalListadoInventario({ open, onClose, inv, items, prodPorId, verSistema, esSuper }) {
+  const [ver, setVer] = useState("todos");
+  const [orden, setOrden] = useState("familia");
+  const [conCodigos, setConCodigos] = useState(true);
+  if (!open) return null;
+  const filas = filasRecuento(items.filter(pasaVer(ver)), prodPorId).sort((a, b) =>
+    orden === "nombre" ? a.nombre.localeCompare(b.nombre, "es")
+    : orden === "codigo" ? a.codigo.localeCompare(b.codigo)
+    : a.familia.localeCompare(b.familia, "es") || a.nombre.localeCompare(b.nombre, "es"));
+  const titulo = `${inv.titulo} · ${fechaInv(inv.fecha)}`;
+  function descargar() {
+    if (!filas.length) { alert("No hay productos en esa selección."); return; }
+    const cols = [
+      { titulo: "Familia", clave: "familia" }, { titulo: "Producto", clave: "nombre" }, { titulo: "Marca", clave: "marca" },
+      { titulo: "Color", clave: "color" }, { titulo: "Talla", clave: "talla" }, { titulo: "Proveedor", clave: "proveedor" },
+      // ="…" para que Excel no convierta el código en número (8,41E+12)
+      { titulo: "Código de barras", valor: (f) => (f.codigo ? `="${f.codigo}"` : "") },
+      { titulo: "Precio sin IVA", clave: "precio" }, { titulo: "PVP con IVA", clave: "pvp" },
+      ...(esSuper ? [{ titulo: "Coste", clave: "coste" }] : []),
+      ...(verSistema ? [{ titulo: "Stock sistema", clave: "sistema" }] : []),
+      { titulo: "Contado", clave: "contado" },
+      ...(verSistema ? [{ titulo: "Diferencia", clave: "dif" }, { titulo: "Valor diferencia (sin IVA)", clave: "valorDif" }] : []),
+      { titulo: "Fuera de lista", valor: (f) => (f.fueraDeLista ? "Sí" : "") },
+    ];
+    descargarCSV(`inventario-${inv.fecha || fechaId()}-${normTxt(inv.titulo).replace(/[^a-z0-9]+/g, "-")}`, cols, filas);
+  }
+  function imprimir() {
+    if (!filas.length) { alert("No hay productos en esa selección."); return; }
+    const esc = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const nCols = 4 + (verSistema ? 2 : 0);
+    let famAnt = null;
+    const cuerpo = filas.map((f) => {
+      let h = "";
+      if (orden === "familia" && f.familia !== famAnt) { famAnt = f.familia; h += `<tr class="fam"><td colspan="${nCols}">${esc(f.familia)} · ${filas.filter((y) => y.familia === f.familia).length}</td></tr>`; }
+      const det = [f.marca, f.color, f.talla && "Talla " + f.talla, orden !== "familia" && f.familia].filter(Boolean).map(esc).join(" · ");
+      const cod = f.codigo ? (conCodigos ? svgCodigoBarras(f.codigo) || esc(f.codigo) : esc(f.codigo)) : `<span class="sin">sin código</span>`;
+      const dif = f.dif == null ? "" : f.dif === 0 ? "✓" : (f.dif > 0 ? "+" : "") + f.dif;
+      return h + `<tr><td><b>${esc(f.nombre)}</b>${det ? `<br><small>${det}</small>` : ""}</td><td class="cod">${cod}</td><td class="n">${eurInv(f.pvp)}</td>${verSistema ? `<td class="n">${f.sistema}</td>` : ""}<td class="c">${f.contado ?? ""}</td>${verSistema ? `<td class="n ${f.dif ? "rojo" : ""}">${dif}</td>` : ""}</tr>`;
+    }).join("");
+    const w = window.open("", "_blank"); if (!w) { alert("Permite las ventanas emergentes para imprimir."); return; }
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(titulo)}</title><style>
+      body{font-family:Arial,sans-serif;font-size:12px;padding:20px;color:#111827}h1{font-size:18px;margin:0 0 4px}p{margin:0 0 12px;color:#4B5563}
+      table{width:100%;border-collapse:collapse}th{background:#111827;color:#fff;text-align:left;padding:6px}td{padding:5px 6px;border-bottom:1px solid #ddd;vertical-align:middle}
+      tr{page-break-inside:avoid}small{color:#4B5563}.n{text-align:right;white-space:nowrap}.c{width:70px;border:1px solid #999;text-align:center;font-weight:bold}
+      .cod svg{display:block;max-width:190px;height:auto}.sin{color:#9CA3AF;font-style:italic}.rojo{color:#C64B3F;font-weight:bold}.fam td{background:#F3F4F6;font-weight:bold}
+      button{position:fixed;top:10px;right:10px;padding:8px 14px}@media print{button{display:none}body{padding:0}}</style></head><body>
+      <button onclick="print()">Imprimir / Guardar PDF</button><h1>${esc(inv.titulo)}</h1>
+      <p>Golf Ciudad Real · Proshop · ${fechaInv(inv.fecha)} · ${esc(VER_RECUENTO[ver])}: ${filas.length} productos${inv.contadoPor ? " · contado por " + esc(inv.contadoPor) : ""}</p>
+      <table><thead><tr><th>Producto</th><th>Código</th><th class="n">PVP</th>${verSistema ? `<th class="n">Sistema</th>` : ""}<th>Contado</th>${verSistema ? `<th class="n">Dif.</th>` : ""}</tr></thead><tbody>${cuerpo}</tbody></table></body></html>`);
+    w.document.close();
+  }
+  return (
+    <Modal open={open} onClose={onClose} title="Listado del inventario">
+      <Field label="Qué productos">
+        <select className={inputCls} value={ver} onChange={(e) => setVer(e.target.value)}>
+          {Object.entries(VER_RECUENTO).filter(([k]) => k !== "dif" || verSistema).map(([k, l]) => <option key={k} value={k}>{l} ({items.filter(pasaVer(k)).length})</option>)}
+        </select>
+      </Field>
+      <Field label="Ordenar por">
+        <select className={inputCls} value={orden} onChange={(e) => setOrden(e.target.value)}>
+          <option value="familia">Familia y nombre</option><option value="nombre">Nombre</option><option value="codigo">Código de barras</option>
+        </select>
+      </Field>
+      <label className="flex items-center gap-2 text-sm mb-4"><input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={conCodigos} onChange={(e) => setConCodigos(e.target.checked)} /> Imprimir los códigos de barras (se pueden leer con la pistola desde el papel)</label>
+      <p className="text-xs text-[#4B5563] mb-4">Incluye familia, marca, color, talla, código y precio{verSistema ? ", stock del sistema, contado y diferencia" : " y lo contado"}. El Excel lleva además el proveedor{esSuper ? " y el coste" : ""}.</p>
+      <div className="flex gap-2 flex-wrap">
+        <BotonPrimario icon={Printer} onClick={imprimir}>Imprimir / PDF</BotonPrimario>
+        <BotonSecundario icon={FileSpreadsheet} onClick={descargar}>Descargar Excel</BotonSecundario>
+      </div>
+    </Modal>
+  );
+}
+
 function RecuentoInventario({ inv, productos, esSuper, currentUser, onVolver }) {
   const [buscar, setBuscar] = useState("");
   const [items, setItems] = useState(inv.items || []);
   const [guardando, setGuardando] = useState(false);
-  useEffect(() => { setItems(inv.items || []); }, [inv.id, inv.estado]);
+  const [sinGuardar, setSinGuardar] = useState(false);
+  const [ver, setVer] = useState("todos");
+  const [escaneo, setEscaneo] = useState("");
+  const [aviso, setAviso] = useState(null); // { tono: "ok" | "aviso" | "error", texto, detalle?, producto? }
+  const [lecturas, setLecturas] = useState([]); // últimas lecturas, la más reciente primero
+  const [resaltado, setResaltado] = useState(null);
+  const [modalListado, setModalListado] = useState(false);
+  const itemsRef = useRef(items); itemsRef.current = items;
+  const version = useRef(0);
+  const scanRef = useRef(null);
+  useEffect(() => { setItems(inv.items || []); setSinGuardar(false); setLecturas([]); }, [inv.id, inv.estado]);
   const editable = inv.estado === "pendiente";
-  const filtrados = items.filter((x) => !buscar || (x.nombre + " " + x.codigo + " " + x.categoria).toLowerCase().includes(buscar.toLowerCase()));
+  const verSistema = esSuper || !editable; // el personal cuenta "a ciegas"
+  const prodPorId = useMemo(() => new Map(productos.datos.map((p) => [p.id, p])), [productos.datos]);
+  const t = normTxt(buscar), tc = normCodigo(buscar);
+  const filtrados = items.filter(pasaVer(ver)).filter((x) => !t || normTxt(x.nombre + " " + x.categoria).includes(t) || (tc && normCodigo(x.codigo).includes(tc)));
   const porFam = {}; filtrados.forEach((x) => { (porFam[x.categoria || "Sin familia"] = porFam[x.categoria || "Sin familia"] || []).push(x); });
   const contados = items.filter((x) => x.contado != null).length;
+  const unidades = items.reduce((s, x) => s + (Number(x.contado) || 0), 0);
   const dif = items.filter((x) => x.contado != null && x.contado !== x.stockSistema);
 
-  function poner(id, v) { setItems((l) => l.map((x) => x.id === id ? { ...x, contado: v === "" || v == null ? null : Math.max(0, Number(v)) } : x)); }
-  async function guardar(extra = {}) { setGuardando(true); try { await actualizarDoc(INV_COL, inv.id, { items, ...extra }); } finally { setGuardando(false); } }
+  function cambiar(fn) { version.current++; setItems(fn); setSinGuardar(true); }
+  function poner(id, v) { cambiar((l) => l.map((x) => x.id === id ? { ...x, contado: v === "" || v == null ? null : Math.max(0, Number(v)) } : x)); }
+  async function guardar(extra = {}) {
+    const v = version.current;
+    setGuardando(true);
+    try { await actualizarDoc(INV_COL, inv.id, { items: itemsRef.current, ...extra }); if (version.current === v) setSinGuardar(false); }
+    catch (e) { setAviso({ tono: "error", texto: "No se pudo guardar el avance. Revisa la conexión." }); throw e; }
+    finally { setGuardando(false); }
+  }
+  // Guardado automático unos segundos después de cada cambio.
+  useEffect(() => {
+    if (!editable || !sinGuardar) return;
+    const tm = setTimeout(() => { guardar().catch(() => {}); }, 2500);
+    return () => clearTimeout(tm);
+  }, [items, sinGuardar, editable]);
+  useEffect(() => {
+    if (!sinGuardar) return;
+    const aviso = (e) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", aviso);
+    return () => window.removeEventListener("beforeunload", aviso);
+  }, [sinGuardar]);
+  async function volver() { if (editable && sinGuardar) { try { await guardar(); } catch { return; } } onVolver(); }
+
+  function marcarLectura(x, n, extra = "") {
+    setLecturas((l) => [{ id: x.id, nombre: x.nombre, n }, ...l].slice(0, 6));
+    setResaltado(x.id);
+    setAviso({ tono: "ok", texto: x.nombre, detalle: `${extra}Contadas: ${n}${verSistema ? ` · sistema: ${x.stockSistema}` : ""}` });
+    pitido(true);
+    setTimeout(() => document.getElementById("inv-" + x.id)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 50);
+  }
+  // Cada lectura de la pistola suma 1 al producto.
+  function leer(leido) {
+    const c = normCodigo(leido); if (!c || !editable) return;
+    const x = itemsRef.current.find((y) => normCodigo(y.codigo) === c || normCodigo(prodPorId.get(y.id)?.codigoBarras) === c);
+    if (x) {
+      const n = (x.contado ?? 0) + 1;
+      cambiar((l) => l.map((y) => y.id === x.id ? { ...y, contado: (y.contado ?? 0) + 1 } : y));
+      marcarLectura(x, n);
+      return;
+    }
+    pitido(false);
+    const p = productoPorCodigo(productos.datos, c);
+    if (p) setAviso({ tono: "aviso", texto: `«${p.nombre}» no está en este recuento.`, detalle: p.categoria ? "Familia " + p.categoria : "", producto: p });
+    else setAviso({ tono: "error", texto: `Código ${c} no encontrado.`, detalle: "Ningún producto tiene este código. Asígnalo en «Productos»." });
+  }
+  function añadirAlRecuento(p) {
+    if (itemsRef.current.some((x) => x.id === p.id)) return;
+    const nuevo = { ...itemsDe([p])[0], contado: 1, fueraDeLista: true };
+    cambiar((l) => [...l, nuevo]);
+    marcarLectura(nuevo, 1, "Añadido al recuento · ");
+  }
+  function deshacer() {
+    const u = lecturas[0]; if (!u) return;
+    cambiar((l) => l.map((x) => x.id === u.id ? { ...x, contado: Math.max(0, (x.contado ?? 0) - 1) } : x));
+    setLecturas((l) => l.slice(1));
+    setAviso({ tono: "aviso", texto: `Deshecha la última lectura de ${u.nombre}.` });
+    scanRef.current?.focus();
+  }
+  // La pistola escribe muy rápido y termina con Enter: se recoge aunque el cursor no esté en la casilla.
+  const leerRef = useRef(leer); leerRef.current = leer;
+  useEffect(() => {
+    if (!editable) return;
+    let buf = "", ultimo = 0;
+    const onKey = (e) => {
+      const tg = e.target, tag = (tg?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || tg?.isContentEditable || e.ctrlKey || e.altKey || e.metaKey) return;
+      const ahora = Date.now();
+      if (ahora - ultimo > 80) buf = "";
+      ultimo = ahora;
+      if (e.key === "Enter") { if (buf.length >= 4) { e.preventDefault(); leerRef.current(buf); } buf = ""; return; }
+      if (e.key.length === 1) buf += e.key;
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editable]);
+
   async function finalizar() {
     const faltan = items.length - contados;
     if (faltan && !confirm(`Faltan ${faltan} productos por contar. ¿Finalizar igualmente? (los no contados no se ajustan)`)) return;
-    await guardar({ estado: "cerrado", contadoPor: currentUser?.email || "", cerradoEn: serverTimestamp() });
+    try { await guardar({ estado: "cerrado", contadoPor: currentUser?.email || "", cerradoEn: serverTimestamp() }); } catch { return; }
     onVolver();
   }
   async function ajustar() {
@@ -4963,21 +5162,15 @@ function RecuentoInventario({ inv, productos, esSuper, currentUser, onVolver }) 
     }
     await actualizarDoc(INV_COL, inv.id, { estado: "ajustado", ajustadoEn: serverTimestamp() });
   }
-  function hoja() {
-    const esc = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
-    const filas = Object.entries(porFam).sort().map(([f, l]) => `<tr class="fam"><td colspan="4">${esc(f)}</td></tr>` + l.map((x) => `<tr><td>${esc(x.nombre)}</td><td>${esc(x.codigo)}</td><td class="n">${x.stockSistema}</td><td class="c">${x.contado ?? ""}</td></tr>`).join("")).join("");
-    const w = window.open("", "_blank"); if (!w) { alert("Permite las ventanas emergentes para imprimir."); return; }
-    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(inv.titulo)}</title><style>body{font-family:Arial,sans-serif;font-size:12px;padding:20px;color:#111827}h1{font-size:18px;margin:0 0 4px}p{margin:0 0 12px;color:#4B5563}table{width:100%;border-collapse:collapse}th{background:#111827;color:#fff;text-align:left;padding:6px}td{padding:6px;border-bottom:1px solid #ddd}.n{text-align:right}.c{width:80px;border:1px solid #999}.fam td{background:#F3F4F6;font-weight:bold}button{position:fixed;top:10px;right:10px}@media print{button{display:none}}</style></head><body><button onclick="print()">Imprimir</button><h1>${esc(inv.titulo)}</h1><p>Golf Ciudad Real · Proshop · ${fechaInv(inv.fecha)} · ${items.length} productos</p><table><thead><tr><th>Producto</th><th>Código</th><th class="n">Sistema</th><th>Contado</th></tr></thead><tbody>${filas}</tbody></table></body></html>`);
-    w.document.close();
-  }
+  const tonos = { ok: "bg-[#ECFDF3] border-[#A7E3BF] text-[#14532D]", aviso: "bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]", error: "bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]" };
 
   return (
     <div>
-      <button onClick={onVolver} className="text-sm text-[#2563EB] mb-3">← Volver a inventarios</button>
+      <button onClick={volver} className="text-sm text-[#2563EB] mb-3">← Volver a inventarios</button>
       <Cabecera titulo={inv.titulo} subtitulo={`${fechaInv(inv.fecha)} · ${items.length} productos · ${contados} contados${inv.contadoPor ? " · contado por " + inv.contadoPor : ""}`}>
         <div className="flex gap-2 flex-wrap">
-          <BotonSecundario onClick={hoja}>🖨 Hoja de recuento</BotonSecundario>
-          {editable && <BotonSecundario onClick={() => guardar()}>{guardando ? "Guardando…" : "Guardar avance"}</BotonSecundario>}
+          <BotonSecundario icon={Printer} onClick={() => setModalListado(true)}>Listado / Excel</BotonSecundario>
+          {editable && <BotonSecundario onClick={() => guardar().catch(() => {})}>{guardando ? "Guardando…" : sinGuardar ? "Guardar avance" : "Guardado ✓"}</BotonSecundario>}
           {editable && <BotonPrimario onClick={finalizar} icon={null}>Finalizar recuento</BotonPrimario>}
           {esSuper && inv.estado === "cerrado" && <BotonPrimario onClick={ajustar} icon={null}>Aplicar ajustes de stock</BotonPrimario>}
           {esSuper && inv.estado === "cerrado" && <BotonSecundario onClick={() => actualizarDoc(INV_COL, inv.id, { estado: "pendiente" })}>Reabrir</BotonSecundario>}
@@ -4991,20 +5184,50 @@ function RecuentoInventario({ inv, productos, esSuper, currentUser, onVolver }) 
           {inv.estado === "cerrado" && !esSuper && <p className="text-xs text-[#4B5563] mt-1">Pendiente de que José revise y ajuste el stock.</p>}
         </Tarjeta>
       )}
-      {editable && <input className={inputCls + " mb-4"} placeholder="Buscar por nombre o escanear código de barras…" value={buscar} onChange={(e) => setBuscar(e.target.value)} autoFocus />}
+
+      {editable && (
+        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur pt-1 pb-3 mb-3 border-b border-[#E5E7EB]">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <ScanBarcode size={20} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#2563EB]" />
+              <input ref={scanRef} autoFocus className={cx(inputCls, "pl-11 py-3 text-base")} placeholder="Escanea con la pistola (cada lectura suma 1)…" value={escaneo}
+                onChange={(e) => setEscaneo(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); leer(escaneo); setEscaneo(""); } }} />
+            </div>
+            <BotonSecundario icon={Undo2} onClick={deshacer} disabled={!lecturas.length}>Deshacer</BotonSecundario>
+          </div>
+          <div className="mt-2 h-2 rounded-full bg-[#F3F4F6] overflow-hidden"><div className="h-full bg-[#2563EB] transition-all" style={{ width: `${items.length ? (contados / items.length) * 100 : 0}%` }} /></div>
+          <p className="text-xs text-[#4B5563] mt-1">{contados} de {items.length} productos contados · {unidades} unidades leídas{sinGuardar ? " · guardando en unos segundos…" : " · todo guardado"}</p>
+          {aviso && (
+            <div className={cx("mt-2 border rounded-xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap", tonos[aviso.tono])}>
+              <div className="min-w-0"><p className="font-semibold text-base truncate">{aviso.tono === "ok" ? "✓ " : aviso.tono === "error" ? "✕ " : "⚠ "}{aviso.texto}</p>{aviso.detalle && <p className="text-sm">{aviso.detalle}</p>}</div>
+              {aviso.producto && <BotonPrimario icon={Plus} onClick={() => añadirAlRecuento(aviso.producto)}>Añadir al recuento</BotonPrimario>}
+            </div>
+          )}
+          {lecturas.length > 1 && <p className="text-xs text-[#6B7280] mt-2 truncate">Anteriores: {lecturas.slice(1).map((l) => `${l.nombre} (${l.n})`).join(" · ")}</p>}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 mb-4">
+        {Object.entries(VER_RECUENTO).filter(([k]) => k !== "dif" || verSistema).map(([k, l]) => (
+          <button key={k} onClick={() => setVer(k)} className={cx("px-3 py-1.5 rounded-full text-sm", ver === k ? "bg-[#2563EB] text-white" : "bg-[#F3F4F6] text-[#111827]")}>{l} ({items.filter(pasaVer(k)).length})</button>
+        ))}
+        <input className={cx(inputCls, "flex-1 min-w-[180px]")} placeholder="Buscar en la lista por nombre, familia o código" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
+      </div>
+      {filtrados.length === 0 && <Tarjeta className="p-6 text-center text-sm text-[#6B7280]">{ver === "sin" && !buscar ? "¡Ya está todo contado! 👍" : "Ningún producto coincide."}</Tarjeta>}
       {Object.entries(porFam).sort().map(([f, l]) => (
         <div key={f} className="mb-5">
           <p className="text-xs uppercase tracking-wide text-[#4B5563] mb-2">{f} · {l.length}</p>
           <div className="space-y-2">
-            {l.map((x) => { const d = x.contado != null ? x.contado - x.stockSistema : null; return (
-              <Tarjeta key={x.id} className="p-3">
-                <div className="flex items-center justify-between gap-3 flex-wrap">
+            {l.map((x) => { const d = x.contado != null ? x.contado - x.stockSistema : null; const p = prodPorId.get(x.id) || {}; const det = [marcaDe(p), p.color, p.talla && "Talla " + p.talla].filter(Boolean).join(" · "); return (
+              <Tarjeta key={x.id} className={cx("p-3 transition-shadow", resaltado === x.id && "ring-2 ring-[#2563EB]")}>
+                <div id={"inv-" + x.id} className="flex items-center justify-between gap-3 flex-wrap">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-[#111827] truncate">{x.nombre}</p>
-                    <p className="text-xs text-[#6B7280]">{x.codigo || "sin código"}{(esSuper || !editable) ? ` · sistema: ${x.stockSistema}` : ""}</p>
+                    <p className="text-sm font-medium text-[#111827] truncate">{x.nombre}{x.fueraDeLista && <span className="ml-2 text-[11px] font-normal text-[#92400E] bg-[#FFFBEB] px-1.5 py-0.5 rounded">añadido</span>}</p>
+                    <p className="text-xs text-[#6B7280]">{x.codigo || "sin código"}{det ? " · " + det : ""}{verSistema ? ` · sistema: ${x.stockSistema}` : ""}</p>
                   </div>
                   <div className="flex items-center gap-2">
-                    {d != null && !editable && <span className={cx("text-sm font-semibold", d === 0 ? "text-[#2E7D4F]" : "text-[#C64B3F]")}>{d === 0 ? "✓" : (d > 0 ? "+" : "") + d}</span>}
+                    {d != null && verSistema && <span className={cx("text-sm font-semibold", d === 0 ? "text-[#2E7D4F]" : "text-[#C64B3F]")}>{d === 0 ? "✓" : (d > 0 ? "+" : "") + d}</span>}
                     {editable ? (<>
                       <button className="w-9 h-9 rounded-lg bg-[#F3F4F6]" onClick={() => poner(x.id, Math.max(0, (x.contado ?? 0) - 1))}>−</button>
                       <input type="number" min="0" inputMode="numeric" className="w-20 text-center border border-[#E5E7EB] rounded-lg py-2" value={x.contado ?? ""} placeholder="—" onChange={(e) => poner(x.id, e.target.value)} />
@@ -5017,7 +5240,8 @@ function RecuentoInventario({ inv, productos, esSuper, currentUser, onVolver }) 
           </div>
         </div>
       ))}
-      {editable && <div className="flex gap-2 mt-4"><BotonSecundario onClick={() => guardar()}>{guardando ? "Guardando…" : "Guardar avance"}</BotonSecundario><BotonPrimario onClick={finalizar} icon={null}>Finalizar recuento</BotonPrimario></div>}
+      {editable && <div className="flex gap-2 mt-4"><BotonSecundario onClick={() => guardar().catch(() => {})}>{guardando ? "Guardando…" : sinGuardar ? "Guardar avance" : "Guardado ✓"}</BotonSecundario><BotonPrimario onClick={finalizar} icon={null}>Finalizar recuento</BotonPrimario></div>}
+      <ModalListadoInventario open={modalListado} onClose={() => setModalListado(false)} inv={inv} items={items} prodPorId={prodPorId} verSistema={verSistema} esSuper={esSuper} />
     </div>
   );
 }
