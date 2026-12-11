@@ -1657,8 +1657,66 @@ function ModalProducto({ open, onClose, producto, categorias, productos = [], on
   );
 }
 
+// Edición rápida desde el lápiz junto al nombre: lo que más se corrige (nombre, código, precio…).
+function ModalEdicionRapida({ producto, onClose, categorias, productos = [], onFichaCompleta, onGuardado }) {
+  const [f, setF] = useState(null);
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => {
+    if (!producto) return;
+    setF({ nombre: producto.nombre || "", codigoBarras: producto.codigoBarras || "", pvp: String(pvpConIVA(producto)).replace(".", ","), categoria: producto.categoria || "", color: producto.color || "", talla: producto.talla || "", stockActual: producto.stockActual ?? 0 });
+    setGuardando(false);
+  }, [producto]);
+  if (!producto || !f) return null;
+  const cod = normCodigo(f.codigoBarras);
+  const duplicado = cod ? productos.find((p) => p.id !== producto.id && normCodigo(p.codigoBarras) === cod) : null;
+  const familias = [...new Set([...categorias.map((c) => c.nombre), f.categoria].filter(Boolean))];
+  async function guardar() {
+    if (guardando) return;
+    if (!f.nombre.trim()) { alert("El producto necesita un nombre."); return; }
+    if (duplicado) { alert(`El código de barras ya lo tiene «${duplicado.nombre}».`); return; }
+    const pvp = numTxt(f.pvp);
+    if (!(pvp >= 0) || String(f.pvp).trim() === "") { alert("Revisa el precio: no es un número válido."); return; }
+    const data = { nombre: f.nombre.trim(), codigoBarras: cod, categoria: f.categoria, color: f.color.trim(), talla: f.talla.trim(), stockActual: Number(f.stockActual) || 0 };
+    // Solo se recalcula el precio sin IVA si el PVP ha cambiado (así no se pierden decimales).
+    if (r2(pvp) !== r2(pvpConIVA(producto))) data.precioVentaSinIVA = r4(pvp / (1 + (Number(producto.porcentajeIVA) || 0) / 100));
+    setGuardando(true);
+    try {
+      await actualizarDoc("proshop_productos", producto.id, { ...data, actualizadoEn: serverTimestamp() });
+      onGuardado?.({ ...producto, ...data });
+      onClose();
+    } catch (e) { alert("No se pudo guardar. Revisa la conexión.\n" + (e?.message || e)); setGuardando(false); }
+  }
+  const enter = (e) => { if (e.key === "Enter") { e.preventDefault(); guardar(); } };
+  return (
+    <Modal open onClose={onClose} title="Corregir producto">
+      <Field label="Nombre del producto"><input autoFocus className={inputCls} value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} onKeyDown={enter} /></Field>
+      <Field label="Código de barras (pon el cursor aquí y pásalo por la pistola)">
+        <input className={cx(inputCls, duplicado && "border-[#E2685C]")} placeholder="Escanea o escribe el código" value={f.codigoBarras} onChange={(e) => setF({ ...f, codigoBarras: e.target.value })} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} />
+        {cod && !duplicado && <CodigoBarras codigo={cod} alto={32} className="mt-2" />}
+        {duplicado && <p className="text-xs text-[#E2685C] mt-1">Este código ya lo tiene «{duplicado.nombre}».</p>}
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="PVP con IVA (€)"><input inputMode="decimal" className={inputCls} value={f.pvp} onChange={(e) => setF({ ...f, pvp: e.target.value })} onKeyDown={enter} /></Field>
+        <Field label="Stock actual"><input type="number" className={inputCls} value={f.stockActual} onChange={(e) => setF({ ...f, stockActual: e.target.value })} onKeyDown={enter} /></Field>
+        <Field label="Familia"><select className={inputCls} value={f.categoria} onChange={(e) => setF({ ...f, categoria: e.target.value })}>{familias.map((c) => <option key={c} value={c}>{c}</option>)}</select></Field>
+        <Field label="Color"><input className={inputCls} value={f.color} onChange={(e) => setF({ ...f, color: e.target.value })} onKeyDown={enter} /></Field>
+        <Field label="Talla"><input className={inputCls} value={f.talla} onChange={(e) => setF({ ...f, talla: e.target.value })} onKeyDown={enter} /></Field>
+      </div>
+      <div className="flex gap-2 flex-wrap pt-1">
+        <BotonPrimario onClick={guardar} disabled={guardando}>{guardando ? "Guardando…" : "Guardar cambios"}</BotonPrimario>
+        {onFichaCompleta && <BotonSecundario icon={Pencil} onClick={() => { onClose(); onFichaCompleta(producto); }}>Ficha completa (IVA, coste, foto, web…)</BotonSecundario>}
+      </div>
+    </Modal>
+  );
+}
+// Lápiz pequeño junto al nombre del producto.
+function LapizNombre({ onClick }) {
+  return <button type="button" title="Corregir nombre, código, precio…" onClick={(e) => { e.stopPropagation(); onClick(); }} className="inline-flex flex-shrink-0 align-middle ml-1.5 -mt-0.5 p-1 rounded-md text-[#6B7280] hover:text-[#2563EB] hover:bg-[#2563EB]/10"><Pencil size={13} /></button>;
+}
+
 function Productos({ productos, categorias }) {
   const [modal, setModal] = useState(null); // null | {} | producto
+  const [rapido, setRapido] = useState(null);
   const [filtro, setFiltro] = useState("Todas");
   const [buscarProd, setBuscarProd] = useState("");
   const palabras = normTxt(buscarProd).split(/\s+/).filter(Boolean), cod = normCodigo(buscarProd);
@@ -1707,7 +1765,7 @@ function Productos({ productos, categorias }) {
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-3">
                       <MiniaturaProducto producto={p} size={44} />
-                      <span><span className="block text-[#111827] font-medium">{p.nombre}</span>{p.codigoBarras ? <CodigoBarras codigo={p.codigoBarras} alto={20} className="mt-1" /> : <span className="block text-[11px] text-[#9CA3AF]">Sin código de barras</span>}</span>
+                      <span><span className="block text-[#111827] font-medium">{p.nombre}<LapizNombre onClick={() => setRapido(p)} /></span>{p.codigoBarras ? <CodigoBarras codigo={p.codigoBarras} alto={20} className="mt-1" /> : <span className="block text-[11px] text-[#9CA3AF]">Sin código de barras</span>}</span>
                       {p.activo === false && <Badge tone="neutral">Desactivado</Badge>}
                       {p.web?.publicar && <Badge tone={p.web?.fotos?.length ? "verde" : "dorado"}>{p.web?.fotos?.length ? "Web" : "Web · sin foto"}</Badge>}
                     </div>
@@ -1730,6 +1788,7 @@ function Productos({ productos, categorias }) {
       </Tarjeta>
 
       <ModalProducto open={!!modal} onClose={() => setModal(null)} producto={modal?.id ? modal : null} categorias={categorias.datos} productos={productos.datos} />
+      <ModalEdicionRapida producto={rapido} onClose={() => setRapido(null)} categorias={categorias.datos} productos={productos.datos} onFichaCompleta={setModal} />
     </div>
   );
 }
@@ -2245,7 +2304,7 @@ function FiltrosTPV({ filtros, setFiltros, opciones, abierto, setAbierto, numFil
   );
 }
 
-function TPV({ productos, empleados, clientes, ofertas, bonos }) {
+function TPV({ productos, categorias, empleados, clientes, ofertas, bonos }) {
   const fiscal = useDatosFiscales();
   const [ultimaVenta, setUltimaVenta] = useState(null);
   const [carrito, setCarrito] = useState([]); // [{producto, cantidad}]
@@ -2266,6 +2325,8 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
   const [filtros, setFiltros] = useState(FILTROS_TPV_VACIO);
   const [masFiltros, setMasFiltros] = useState(false);
   const [avisoScan, setAvisoScan] = useState(null); // { ok, texto }
+  const [rapidoTPV, setRapidoTPV] = useState(null);
+  const [fichaTPV, setFichaTPV] = useState(null);
   useEffect(() => { if (!avisoScan) return; const t = setTimeout(() => setAvisoScan(null), 3000); return () => clearTimeout(t); }, [avisoScan]);
   // Lectura con pistola: busca el código exacto y lo añade al ticket.
   function leerCodigo(codigo) {
@@ -2464,7 +2525,7 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
                     <Plus size={13} color="white" strokeWidth={2.5} />
                   </div>
                 </div>
-                <p className="text-[11px] font-medium text-[#111827] line-clamp-2 leading-snug">{p.nombre}</p>
+                <div className="flex items-start gap-0.5"><p className="flex-1 min-w-0 text-[11px] font-medium text-[#111827] line-clamp-2 leading-snug">{p.nombre}</p><LapizNombre onClick={() => setRapidoTPV(p)} /></div>
                 <p className="text-[10px] text-[#4B5563] truncate">{p.categoria}</p>
                 {p.codigoBarras ? <CodigoBarras codigo={p.codigoBarras} alto={22} className="my-1" /> : <p className="text-[10px] text-[#9CA3AF] mb-1">Sin código</p>}
                 {(() => {
@@ -2585,6 +2646,8 @@ function TPV({ productos, empleados, clientes, ofertas, bonos }) {
           </div>
         </Tarjeta>
       </div>
+      <ModalEdicionRapida producto={rapidoTPV} onClose={() => setRapidoTPV(null)} categorias={categorias?.datos || []} productos={productos.datos} onFichaCompleta={setFichaTPV} />
+      <ModalProducto open={!!fichaTPV} onClose={() => setFichaTPV(null)} producto={fichaTPV} categorias={categorias?.datos || []} productos={productos.datos} />
     </div>
   );
 }
@@ -5088,6 +5151,7 @@ function RecuentoInventario({ inv, productos, categorias, esSuper, currentUser, 
   const [resaltado, setResaltado] = useState(null);
   const [modalListado, setModalListado] = useState(false);
   const [editarProd, setEditarProd] = useState(null);
+  const [rapidoInv, setRapidoInv] = useState(null);
   const itemsRef = useRef(items); itemsRef.current = items;
   const version = useRef(0);
   const scanRef = useRef(null);
@@ -5261,11 +5325,10 @@ function RecuentoInventario({ inv, productos, categorias, esSuper, currentUser, 
               <Tarjeta key={x.id} className={cx("p-3 transition-shadow", resaltado === x.id && "ring-2 ring-[#2563EB]")}>
                 <div id={"inv-" + x.id} className="flex items-center justify-between gap-3 flex-wrap">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-[#111827] truncate">{x.nombre}{x.fueraDeLista && <span className="ml-2 text-[11px] font-normal text-[#92400E] bg-[#FFFBEB] px-1.5 py-0.5 rounded">añadido</span>}</p>
+                    <p className="text-sm font-medium text-[#111827] flex items-center min-w-0"><span className="truncate">{x.nombre}</span>{prodPorId.get(x.id) && <LapizNombre onClick={() => setRapidoInv(prodPorId.get(x.id))} />}{x.fueraDeLista && <span className="ml-2 text-[11px] font-normal text-[#92400E] bg-[#FFFBEB] px-1.5 py-0.5 rounded flex-shrink-0">añadido</span>}</p>
                     <p className="text-xs text-[#6B7280]">{x.codigo || "sin código"}{det ? " · " + det : ""}{verSistema ? ` · sistema: ${x.stockSistema}` : ""}</p>
                   </div>
                   <div className="flex items-center gap-2">
-                    {prodPorId.get(x.id) && <button title="Corregir la ficha del producto" className="w-9 h-9 rounded-lg text-[#4B5563] hover:bg-[#F3F4F6] flex items-center justify-center" onClick={() => setEditarProd(prodPorId.get(x.id))}><Pencil size={15} /></button>}
                     {d != null && verSistema && <span className={cx("text-sm font-semibold", d === 0 ? "text-[#2E7D4F]" : "text-[#C64B3F]")}>{d === 0 ? "✓" : (d > 0 ? "+" : "") + d}</span>}
                     {editable ? (<>
                       <button className="w-9 h-9 rounded-lg bg-[#F3F4F6]" onClick={() => poner(x.id, Math.max(0, (x.contado ?? 0) - 1))}>−</button>
@@ -5281,6 +5344,7 @@ function RecuentoInventario({ inv, productos, categorias, esSuper, currentUser, 
       ))}
       {editable && <div className="flex gap-2 mt-4"><BotonSecundario onClick={() => guardar().catch(() => {})}>{guardando ? "Guardando…" : sinGuardar ? "Guardar avance" : "Guardado ✓"}</BotonSecundario><BotonPrimario onClick={finalizar} icon={null}>Finalizar recuento</BotonPrimario></div>}
       <ModalProducto open={!!editarProd} onClose={() => { setEditarProd(null); setTimeout(() => scanRef.current?.focus(), 50); }} producto={editarProd} categorias={categorias?.datos || []} productos={productos.datos} onGuardado={productoCorregido} />
+      <ModalEdicionRapida producto={rapidoInv} onClose={() => { setRapidoInv(null); setTimeout(() => scanRef.current?.focus(), 50); }} categorias={categorias?.datos || []} productos={productos.datos} onFichaCompleta={setEditarProd} onGuardado={productoCorregido} />
       <ModalListadoInventario open={modalListado} onClose={() => setModalListado(false)} inv={inv} items={items} prodPorId={prodPorId} verSistema={verSistema} esSuper={esSuper} />
     </div>
   );
@@ -5800,7 +5864,7 @@ export default function App() {
           {vista === "mi_agenda" && userRole === "superadmin" && <MiAgendaVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "mi_tareas" && userRole === "superadmin" && <MisTareasVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "diario" && userRole === "superadmin" && <DiarioVista db={db} F={MI_AGENDA_F} area="Proshop" ink="#1f2a33" soft="#5C6C62" />}
-          {vista === "ventas" && <TPV productos={productos} empleados={empleados} clientes={clientes} ofertas={ofertas} bonos={bonos} />}
+          {vista === "ventas" && <TPV productos={productos} categorias={categorias} empleados={empleados} clientes={clientes} ofertas={ofertas} bonos={bonos} />}
           {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} />}
           {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} empleados={empleados} />}
           {vista === "pendientes" && <VentasPendientes ventas={ventas} />}
