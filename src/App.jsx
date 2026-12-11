@@ -2861,7 +2861,7 @@ function ModalNuevoBono({ open, onClose, clientes, clienteInicial = null }) {
   if (!open) return null;
   async function guardar() {
     const importe = r2(parseFloat(String(f.importe).replace(",", ".")) || 0);
-    if (!cliente) { alert("Elige el cliente al que se le regala el bono."); return; }
+    if (!cliente) { alert("Elige el cliente: escribe su nombre en «Cliente» y pulsa sobre él en la lista que aparece."); return; }
     if (!f.nombre.trim()) { alert("Ponle un nombre al bono (p. ej. «Regalo de Navidad»)."); return; }
     if (importe <= 0) { alert("Indica el importe del bono."); return; }
     if (f.fechaCaducidad && f.fechaCaducidad < fechaId()) { alert("La fecha de caducidad ya ha pasado."); return; }
@@ -2883,7 +2883,7 @@ function ModalNuevoBono({ open, onClose, clientes, clienteInicial = null }) {
   }
   return (
     <Modal open={open} onClose={onClose} title="Nuevo bono regalo">
-      <Field label="Cliente *"><SelectorCliente clientes={clientes} value={cliente} onChange={setCliente} /></Field>
+      <div className="mb-3.5"><p className="text-[13px] font-medium text-[#111827] mb-1.5">Cliente *</p><SelectorCliente clientes={clientes} value={cliente} onChange={setCliente} obligatorio /></div>
       <Field label="Nombre del bono *"><input className={inputCls} placeholder="Ej.: Regalo de Navidad, Premio torneo…" value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} /></Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Importe (€) *"><input className={inputCls} inputMode="decimal" placeholder="50,00" value={f.importe} onChange={(e) => setF({ ...f, importe: e.target.value })} /></Field>
@@ -3332,37 +3332,52 @@ function clienteCoincide(c, q, soloBasico = false) {
 function etiquetaCliente(c) { return c ? `${c.nombre || "(sin nombre)"}${c.numeroSocio ? " · Socio " + c.numeroSocio : ""}` : ""; }
 
 // Buscador de cliente reutilizable (TPV). value = cliente elegido o null.
-function SelectorCliente({ clientes, value, onChange }) {
+// Buscador de cliente: se elige pulsando en la lista (o con Enter el primero).
+// La elección se hace al apretar (pointerdown), antes de que el campo pierda el
+// foco y la lista se cierre, para que no se pierda el clic.
+function SelectorCliente({ clientes, value, onChange, obligatorio = false }) {
   const [q, setQ] = useState("");
   const [abierto, setAbierto] = useState(false);
-  const resultados = useMemo(() => (q.trim() ? clientes.datos.filter((c) => clienteCoincide(c, q, true)).slice(0, 8) : []), [q, clientes.datos]);
+  const resultados = useMemo(() => {
+    const palabras = normTxt(q).split(/\s+/).filter(Boolean);
+    if (!palabras.length) return clientes.datos.slice(0, 8);
+    return clientes.datos.filter((c) => clienteCoincide(c, q, true) || palabras.every((w) => normTxt([c.nombre, c.numeroSocio, c.telefono].join(" ")).includes(w))).slice(0, 12);
+  }, [q, clientes.datos]);
+  const elegir = (c) => { onChange(c); setQ(""); setAbierto(false); };
   if (value) {
     return (
-      <div className="flex items-center justify-between gap-2 border border-[#E5E7EB] rounded-xl px-3.5 py-2.5 text-sm bg-[#EFF3FE]">
+      <div className="flex items-center justify-between gap-2 border border-[#2563EB] rounded-xl px-3.5 py-2.5 text-sm bg-[#EFF3FE]">
         <div className="min-w-0">
-          <p className="font-medium text-[#111827] truncate">{value.nombre}</p>
+          <p className="font-medium text-[#111827] truncate">✓ {value.nombre}</p>
           <p className="text-xs text-[#4B5563] truncate">{[value.numeroSocio && "Socio " + value.numeroSocio, value.telefono, value.email].filter(Boolean).join(" · ") || "—"}</p>
         </div>
-        <button onClick={() => onChange(null)} title="Quitar cliente" className="p-1 rounded-md text-[#4B5563] hover:bg-white"><X size={15} /></button>
+        <button type="button" onClick={(e) => { e.preventDefault(); onChange(null); }} title="Cambiar de cliente" className="p-1 rounded-md text-[#4B5563] hover:bg-white"><X size={15} /></button>
       </div>
     );
   }
   return (
     <div className="relative">
-      <input className={inputCls} placeholder="Nombre, nº de socio o teléfono (opcional)" value={q}
-        onChange={(e) => { setQ(e.target.value); setAbierto(true); }} onFocus={() => setAbierto(true)} onBlur={() => setTimeout(() => setAbierto(false), 150)} />
-      {abierto && q.trim() && (
-        <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-[#E5E7EB] rounded-xl shadow-lg max-h-64 overflow-y-auto">
+      <input className={inputCls} placeholder={obligatorio ? "Escribe nombre, nº de socio o teléfono y pulsa en el cliente" : "Nombre, nº de socio o teléfono (opcional)"} value={q}
+        onChange={(e) => { setQ(e.target.value); setAbierto(true); }} onFocus={() => setAbierto(true)} onClick={() => setAbierto(true)}
+        onBlur={() => setTimeout(() => setAbierto(false), 200)}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (q.trim() && resultados[0]) elegir(resultados[0]); } if (e.key === "Escape") setAbierto(false); }} />
+      {abierto && (
+        <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-[#E5E7EB] rounded-xl shadow-lg max-h-64 overflow-y-auto">
+          {!q.trim() && resultados.length > 0 && <p className="px-3.5 pt-2 pb-1 text-[11px] text-[#6B7280]">{clientes.datos.length} clientes · escribe para buscar</p>}
           {resultados.map((c) => (
-            <button key={c.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange(c); setQ(""); setAbierto(false); }}
+            <button key={c.id} type="button"
+              onPointerDown={(e) => { e.preventDefault(); elegir(c); }}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => { e.preventDefault(); elegir(c); }}
               className="w-full text-left px-3.5 py-2 hover:bg-[#F3F4F6] text-sm border-b border-[#F0F1F3] last:border-0">
               <p className="font-medium text-[#111827]">{c.nombre}</p>
               <p className="text-xs text-[#4B5563]">{[c.numeroSocio && "Socio " + c.numeroSocio, c.telefono].filter(Boolean).join(" · ") || "—"}</p>
             </button>
           ))}
-          {resultados.length === 0 && <p className="px-3.5 py-2.5 text-sm text-[#4B5563]">{clientes.cargando ? "Cargando clientes…" : clientes.datos.length === 0 ? "No se han podido cargar los clientes. Cierra sesión y vuelve a entrar." : "Sin coincidencias."}</p>}
+          {resultados.length === 0 && <p className="px-3.5 py-2.5 text-sm text-[#4B5563]">{clientes.cargando ? "Cargando clientes…" : clientes.datos.length === 0 ? "No se han podido cargar los clientes. Cierra sesión y vuelve a entrar." : "Sin coincidencias. Si es nuevo, créalo antes en «Clientes»."}</p>}
         </div>
       )}
+      {obligatorio && q.trim() && !abierto && <p className="text-xs text-[#C64B3F] mt-1">Todavía no has elegido el cliente: pulsa sobre su nombre en la lista.</p>}
     </div>
   );
 }
