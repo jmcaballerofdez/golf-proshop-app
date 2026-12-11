@@ -87,6 +87,15 @@ service cloud.firestore {
     // en su token. Escritura: solo superadmin — es quien decide qué
     // módulos tiene contratados cada club desde el panel "Clubes" de
     // Máster.
+    // Proshop · Bonos regalo (colección añadida en diciembre de 2026).
+    // Explícita para que funcione aunque las reglas publicadas no tengan
+    // la regla general de clubes/{clubId}/{coleccion}.
+    match /clubes/{clubId}/proshop_bonos/{bonoId} {
+      allow read, write: if request.auth != null && (
+        request.auth.token.clubId == clubId ||
+        get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.role == 'superadmin'
+      );
+    }
     match /clubes/{clubId} {
       allow read: if isSuperAdmin() || (request.auth != null && request.auth.token.clubId == clubId);
       allow write: if isSuperAdmin();
