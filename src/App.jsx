@@ -1722,14 +1722,8 @@ function Productos({ productos, categorias }) {
   const palabras = normTxt(buscarProd).split(/\s+/).filter(Boolean), cod = normCodigo(buscarProd);
   const lista = (filtro === "Todas" ? productos.datos : productos.datos.filter((p) => p.categoria === filtro))
     .filter((p) => !palabras.length || palabras.every((w) => normTxt([p.nombre, p.categoria, marcaDe(p), p.color, p.talla, p.proveedor].join(" ")).includes(w)) || (cod && normCodigo(p.codigoBarras).includes(cod)));
-  // Al leer un código con la pistola en el buscador, si es exacto se abre la ficha para corregirla.
-  function enterBuscar(e) {
-    if (e.key !== "Enter") return;
-    e.preventDefault();
-    const p = productoPorCodigo(productos.datos, buscarProd);
-    if (p) { setModal(p); setBuscarProd(""); }
-    else if (lista.length === 1) { setModal(lista[0]); setBuscarProd(""); }
-  }
+  // La pistola termina con Enter: solo filtra la lista (para editar hay que pulsar el lápiz).
+  function enterBuscar(e) { if (e.key === "Enter") e.preventDefault(); }
 
   return (
     <div>
@@ -1737,7 +1731,7 @@ function Productos({ productos, categorias }) {
         <BotonPrimario onClick={() => setModal({})}>Nuevo producto</BotonPrimario>
       </Cabecera>
 
-      <input className={cx(inputCls, "mb-4")} placeholder="Buscar (nombre, marca, color, talla…) o escanear el código para abrir la ficha" value={buscarProd} onChange={(e) => setBuscarProd(e.target.value)} onKeyDown={enterBuscar} />
+      <input className={cx(inputCls, "mb-4")} placeholder="Buscar (nombre, marca, color, talla…) o escanear el código de barras" value={buscarProd} onChange={(e) => setBuscarProd(e.target.value)} onKeyDown={enterBuscar} />
       <div className="flex flex-wrap gap-2 mb-5">
         <PillFiltro activo={filtro === "Todas"} onClick={() => setFiltro("Todas")}>Todas</PillFiltro>
         {categorias.datos.map((c) => (
@@ -1761,7 +1755,7 @@ function Productos({ productos, categorias }) {
               const conIVA = (p.precioVentaSinIVA || 0) * (1 + (p.porcentajeIVA || 0) / 100);
               const bajo = (p.stockActual ?? 0) <= (p.stockMinimo ?? 0);
               return (
-                <tr key={p.id} className={cx("border-b border-[#F0F1F3] last:border-0 hover:bg-[#F3F4F6] transition-colors cursor-pointer", p.activo === false && "opacity-60")} onClick={() => setModal(p)} title="Pulsa para editar">
+                <tr key={p.id} className={cx("border-b border-[#F0F1F3] last:border-0 hover:bg-[#F3F4F6] transition-colors", p.activo === false && "opacity-60")}>
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-3">
                       <MiniaturaProducto producto={p} size={44} />
@@ -1773,7 +1767,7 @@ function Productos({ productos, categorias }) {
                   <td className="px-5 py-3 text-[#4B5563]">{p.categoria}</td>
                   <td className="px-5 py-3 text-[#111827] font-medium">{euros(conIVA)}</td>
                   <td className="px-5 py-3"><Badge tone={bajo ? "ambar" : "neutral"}>{p.stockActual ?? 0} {p.unidad}</Badge></td>
-                  <td className="px-5 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                  <td className="px-5 py-3 text-right whitespace-nowrap">
                     <button onClick={() => setModal(p)} className="inline-flex items-center gap-1 px-2 py-1.5 text-[#2563EB] font-medium rounded-lg hover:bg-[#2563EB]/10 transition-colors"><Pencil size={15} /> Editar</button>
                     <button title="Eliminar" onClick={() => confirm(`¿Eliminar "${p.nombre}"?`) && borrarDoc("proshop_productos", p.id)} className="p-1.5 text-[#4B5563] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
                   </td>
@@ -4841,6 +4835,9 @@ function fechaInv(iso) { return iso ? new Date(iso + "T12:00:00").toLocaleDateSt
 function itemsDe(lista) {
   return lista.map((p) => ({ id: p.id, nombre: p.nombre || "", categoria: p.categoria || "", codigo: p.codigoBarras || "", precio: Number(p.precioVentaSinIVA) || 0, stockSistema: Number(p.stockActual) || 0, contado: null }));
 }
+const seccionDe = (p) => (p.web?.publicar && p.web?.seccion) || "";
+const nombreSeccion = (id) => (SECCIONES_WEB.find(([k]) => k === id) || [id, id])[1];
+const productosDeSeccion = (lista, sec) => lista.filter((x) => seccionDe(x) === sec);
 function barajar(a) { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; }
 
 // Crea un inventario con ID fijo solo si no existe (evita duplicados si dos personas abren la app a la vez)
@@ -4877,10 +4874,10 @@ function useInventariosAuto(productos, inventarios, programas) {
     // 2) Programados vencidos
     programas.datos.filter((p) => p.id !== "semanal" && p.activo !== false && p.fecha && p.fecha <= hoy).forEach(async (p) => {
       const id = "prog-" + p.id + "-" + p.fecha;
-      const lista = p.tipo === "familia" ? activos.filter((x) => (x.categoria || "") === p.familia) : activos;
+      const lista = p.tipo === "familia" ? activos.filter((x) => (x.categoria || "") === p.familia) : p.tipo === "seccion" ? productosDeSeccion(activos, p.seccion) : activos;
       try {
         if (!inventarios.datos.some((i) => i.id === id) && lista.length)
-          await crearInventarioSiNoExiste(id, { tipo: p.tipo, familia: p.familia || "", titulo: p.tipo === "familia" ? "Inventario de " + p.familia : "Inventario completo", fecha: p.fecha, estado: "pendiente", progId: p.id, items: itemsDe(lista) });
+          await crearInventarioSiNoExiste(id, { tipo: p.tipo, familia: p.familia || "", seccion: p.seccion || "", titulo: p.tipo === "familia" ? "Inventario de " + p.familia : p.tipo === "seccion" ? "Inventario de la sección " + nombreSeccion(p.seccion) : "Inventario completo", fecha: p.fecha, estado: "pendiente", progId: p.id, items: itemsDe(lista) });
         if (p.repetir && p.repetir !== "no") { let f = p.fecha; while (f <= hoy) f = sumarPeriodo(f, p.repetir); await actualizarDoc(INV_PROG, p.id, { fecha: f }); }
         else await actualizarDoc(INV_PROG, p.id, { activo: false, generado: true });
       } catch (e) { console.warn("inventario programado:", e); }
@@ -4912,7 +4909,7 @@ function Inventarios({ productos, categorias, inventarios, programas, userRole, 
 
   return (
     <div>
-      <Cabecera titulo="Inventario" subtitulo="Recuentos de stock: semanal aleatorio cada lunes, por familia o completos en la fecha que elijas.">
+      <Cabecera titulo="Inventario" subtitulo="Recuentos de stock: semanal aleatorio cada lunes, por familia, por sección, por productos sueltos o completos.">
         {esSuper && <div className="flex gap-2 flex-wrap">
           <BotonSecundario onClick={() => setModalProg(true)} icon={Calendar}>Programar</BotonSecundario>
           <BotonPrimario onClick={() => setModalNuevo(true)}>Nuevo recuento</BotonPrimario>
@@ -4925,10 +4922,10 @@ function Inventarios({ productos, categorias, inventarios, programas, userRole, 
           <div className="text-sm text-[#4B5563] space-y-1">
             <p>🔀 <b>Semanal aleatorio</b>: {semanal.activo === false ? "desactivado" : `cada lunes, ${semanal.cantidad || 20} productos al azar`} · <button className="underline text-[#2563EB]" onClick={() => setModalProg(true)}>cambiar</button></p>
             {progs.map((p) => (
-              <p key={p.id} className="flex items-center gap-2 flex-wrap">📦 <b>{p.tipo === "familia" ? "Familia " + p.familia : "Completo"}</b> · próximo el {fechaInv(p.fecha)}{p.repetir && p.repetir !== "no" ? " · se repite " + p.repetir : " · una vez"}
+              <p key={p.id} className="flex items-center gap-2 flex-wrap">📦 <b>{p.tipo === "familia" ? "Familia " + p.familia : p.tipo === "seccion" ? "Sección " + nombreSeccion(p.seccion) : "Completo"}</b> · próximo el {fechaInv(p.fecha)}{p.repetir && p.repetir !== "no" ? " · se repite " + p.repetir : " · una vez"}
                 <button className="text-xs text-[#C64B3F] underline" onClick={async () => { if (confirm("¿Quitar esta programación?")) await borrarDoc(INV_PROG, p.id); }}>quitar</button></p>
             ))}
-            {progs.length === 0 && <p className="text-xs">Sin inventarios por familia programados.</p>}
+            {progs.length === 0 && <p className="text-xs">Sin inventarios por familia o sección programados.</p>}
           </div>
         </Tarjeta>
       )}
@@ -4945,7 +4942,7 @@ function Inventarios({ productos, categorias, inventarios, programas, userRole, 
           <Tarjeta key={i.id} className="p-4 cursor-pointer" onClick={() => setAbierto(i.id)}>
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
-                <p className="font-semibold text-[#111827]">{i.tipo === "aleatorio" ? "🔀 " : "📦 "}{i.titulo}</p>
+                <p className="font-semibold text-[#111827]">{i.tipo === "aleatorio" ? "🔀 " : i.tipo === "productos" ? "🏷️ " : "📦 "}{i.titulo}</p>
                 <p className="text-xs text-[#4B5563]">{fechaInv(i.fecha)} · {r.total} productos · {r.contados} contados{i.contadoPor ? " · por " + i.contadoPor : ""}</p>
               </div>
               <div className="flex items-center gap-2">
@@ -4968,29 +4965,83 @@ function eurInv(v) { return (Number(v) || 0).toLocaleString("es-ES", { style: "c
 function ModalNuevoRecuento({ open, onClose, productos, familias }) {
   const [tipo, setTipo] = useState("familia");
   const [familia, setFamilia] = useState("");
+  const [seccion, setSeccion] = useState("");
   const [cantidad, setCantidad] = useState(20);
+  const [elegidos, setElegidos] = useState([]); // ids
+  const [busca, setBusca] = useState("");
+  const [aviso, setAviso] = useState("");
+  const [creando, setCreando] = useState(false);
+  useEffect(() => { if (open) { setElegidos([]); setBusca(""); setAviso(""); setCreando(false); } }, [open]);
   if (!open) return null;
+  const activos = productos.datos.filter((p) => p.activo !== false);
+  const secciones = SECCIONES_WEB.filter(([id]) => activos.some((p) => seccionDe(p) === id));
+  const palabras = normTxt(busca).split(/\s+/).filter(Boolean), cod = normCodigo(busca);
+  const resultados = busca.trim() ? activos.filter((p) => !elegidos.includes(p.id) && (palabras.every((w) => normTxt([p.nombre, p.categoria, marcaDe(p), p.color, p.talla].join(" ")).includes(w)) || (cod && normCodigo(p.codigoBarras).includes(cod)))).slice(0, 30) : [];
+  const elegir = (p) => { setElegidos((l) => l.includes(p.id) ? l : [...l, p.id]); setAviso(""); };
+  function enterBusca(e) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const p = productoPorCodigo(activos, busca);
+    if (p) { elegir(p); setAviso(`✓ ${p.nombre}`); setBusca(""); }
+    else if (resultados.length === 1) { elegir(resultados[0]); setBusca(""); }
+    else if (busca.trim()) setAviso(`No hay ningún producto activo con «${busca.trim()}».`);
+  }
   async function crear() {
-    const activos = productos.datos.filter((p) => p.activo !== false);
     let lista = activos, titulo = "Inventario completo";
     if (tipo === "familia") { if (!familia) { alert("Elige la familia."); return; } lista = activos.filter((p) => (p.categoria || "") === familia); titulo = "Inventario de " + familia; }
+    if (tipo === "seccion") { if (!seccion) { alert("Elige la sección."); return; } lista = productosDeSeccion(activos, seccion); titulo = "Inventario de la sección " + nombreSeccion(seccion); }
+    if (tipo === "productos") { lista = elegidos.map((id) => activos.find((p) => p.id === id)).filter(Boolean); titulo = lista.length === 1 ? "Recuento de " + lista[0].nombre : `Recuento de ${lista.length} productos`; }
     if (tipo === "aleatorio") { lista = barajar(activos).slice(0, Math.max(1, Number(cantidad) || 20)); titulo = "Recuento aleatorio"; }
-    if (!lista.length) { alert("No hay productos en esa selección."); return; }
-    await crearDoc(INV_COL, { tipo, familia: tipo === "familia" ? familia : "", titulo, fecha: fechaId(), estado: "pendiente", items: itemsDe(lista) });
-    onClose();
+    if (!lista.length) { alert(tipo === "productos" ? "Añade al menos un producto." : "No hay productos en esa selección."); return; }
+    setCreando(true);
+    try {
+      await crearDoc(INV_COL, { tipo, familia: tipo === "familia" ? familia : "", seccion: tipo === "seccion" ? seccion : "", titulo, fecha: fechaId(), estado: "pendiente", items: itemsDe(lista) });
+      onClose();
+    } catch (e) { alert("No se pudo crear el recuento. Revisa la conexión."); setCreando(false); }
   }
   return (
     <Modal open={open} onClose={onClose} title="Nuevo recuento ahora">
       <Field label="Tipo">
         <select className={inputCls} value={tipo} onChange={(e) => setTipo(e.target.value)}>
           <option value="familia">Por familia</option>
-          <option value="completo">Completo (todos los productos)</option>
+          <option value="seccion">Por sección</option>
+          <option value="productos">Por producto (elegir uno o varios)</option>
           <option value="aleatorio">Aleatorio</option>
+          <option value="completo">Completo (todos los productos)</option>
         </select>
       </Field>
       {tipo === "familia" && <Field label="Familia"><select className={inputCls} value={familia} onChange={(e) => setFamilia(e.target.value)}><option value="">Elige…</option>{familias.map((f) => <option key={f}>{f}</option>)}</select></Field>}
+      {tipo === "seccion" && <>
+        <Field label="Sección"><select className={inputCls} value={seccion} onChange={(e) => setSeccion(e.target.value)}><option value="">Elige…</option>{secciones.map(([id, n]) => <option key={id} value={id}>{n} ({productosDeSeccion(activos, id).length})</option>)}</select></Field>
+        <p className="text-xs text-[#4B5563] -mt-2 mb-3">La sección es la de la tienda online (ficha completa del producto → Tienda online). {secciones.length === 0 && "Todavía ningún producto tiene sección."}</p>
+      </>}
+      {tipo === "productos" && <>
+        <Field label="Añadir productos (busca o lee el código con la pistola)">
+          <input autoFocus className={inputCls} placeholder="Nombre, marca, color… o escanea" value={busca} onChange={(e) => { setBusca(e.target.value); setAviso(""); }} onKeyDown={enterBusca} />
+        </Field>
+        {aviso && <p className={cx("text-sm -mt-2 mb-2", aviso.startsWith("✓") ? "text-[#2E7D4F]" : "text-[#C64B3F]")}>{aviso}</p>}
+        {resultados.length > 0 && (
+          <div className="border border-[#E5E7EB] rounded-xl max-h-56 overflow-y-auto mb-3 -mt-1">
+            {resultados.map((p) => (
+              <button key={p.id} type="button" onClick={() => elegir(p)} className="w-full text-left px-3 py-2 text-sm hover:bg-[#F3F4F6] flex justify-between gap-2 border-b border-[#F0F1F3] last:border-0">
+                <span className="truncate">{p.nombre}<span className="text-xs text-[#6B7280]"> · {[p.categoria, p.color, p.talla].filter(Boolean).join(" · ")}</span></span><Plus size={15} className="text-[#2563EB] flex-shrink-0" />
+              </button>
+            ))}
+          </div>
+        )}
+        <p className="text-[13px] font-medium text-[#111827] mb-2">Productos elegidos: {elegidos.length}</p>
+        <div className="space-y-1.5 max-h-56 overflow-y-auto mb-4">
+          {elegidos.map((id) => { const p = activos.find((x) => x.id === id); return p && (
+            <div key={id} className="flex items-center justify-between gap-2 text-sm bg-[#F3F4F6] rounded-lg px-3 py-1.5">
+              <span className="truncate">{p.nombre}<span className="text-xs text-[#6B7280]">{p.codigoBarras ? " · " + p.codigoBarras : ""}</span></span>
+              <button type="button" title="Quitar" onClick={() => setElegidos((l) => l.filter((x) => x !== id))} className="text-[#6B7280] hover:text-[#C64B3F]"><X size={15} /></button>
+            </div>
+          ); })}
+          {elegidos.length === 0 && <p className="text-xs text-[#6B7280]">Busca arriba o lee códigos con la pistola para ir añadiendo.</p>}
+        </div>
+      </>}
       {tipo === "aleatorio" && <Field label="Nº de productos"><input type="number" min="1" className={inputCls} value={cantidad} onChange={(e) => setCantidad(e.target.value)} /></Field>}
-      <BotonPrimario onClick={crear}>Crear recuento</BotonPrimario>
+      <BotonPrimario onClick={crear} disabled={creando}>{creando ? "Creando…" : "Crear recuento"}</BotonPrimario>
     </Modal>
   );
 }
@@ -5000,6 +5051,7 @@ function ModalProgramarInventario({ open, onClose, familias, semanal }) {
   const [semN, setSemN] = useState(20);
   const [tipo, setTipo] = useState("familia");
   const [familia, setFamilia] = useState("");
+  const [seccion, setSeccion] = useState("");
   const [fecha, setFecha] = useState(fechaId());
   const [repetir, setRepetir] = useState("no");
   useEffect(() => { if (open) { setSemAct(semanal.activo !== false); setSemN(semanal.cantidad || 20); } }, [open]);
@@ -5007,8 +5059,9 @@ function ModalProgramarInventario({ open, onClose, familias, semanal }) {
   async function guardarSemanal() { await guardarDocId(INV_PROG, "semanal", { activo: semAct, cantidad: Math.max(1, Number(semN) || 20), fecha: "0000-00-00" }); alert("Guardado."); }
   async function programar() {
     if (tipo === "familia" && !familia) { alert("Elige la familia."); return; }
+    if (tipo === "seccion" && !seccion) { alert("Elige la sección."); return; }
     if (!fecha) { alert("Elige la fecha."); return; }
-    await crearDoc(INV_PROG, { tipo, familia: tipo === "familia" ? familia : "", fecha, repetir, activo: true });
+    await crearDoc(INV_PROG, { tipo, familia: tipo === "familia" ? familia : "", seccion: tipo === "seccion" ? seccion : "", fecha, repetir, activo: true });
     onClose();
   }
   return (
@@ -5018,8 +5071,9 @@ function ModalProgramarInventario({ open, onClose, familias, semanal }) {
       <Field label="Productos al azar cada lunes"><input type="number" min="1" className={inputCls} value={semN} onChange={(e) => setSemN(e.target.value)} /></Field>
       <BotonSecundario onClick={guardarSemanal}>Guardar semanal</BotonSecundario>
       <hr className="my-5 border-[#E5E7EB]" />
-      <p className="text-sm font-semibold text-[#111827] mb-2">📦 Programar por familia o completo</p>
-      <Field label="Tipo"><select className={inputCls} value={tipo} onChange={(e) => setTipo(e.target.value)}><option value="familia">Por familia</option><option value="completo">Completo</option></select></Field>
+      <p className="text-sm font-semibold text-[#111827] mb-2">📦 Programar por familia, sección o completo</p>
+      <Field label="Tipo"><select className={inputCls} value={tipo} onChange={(e) => setTipo(e.target.value)}><option value="familia">Por familia</option><option value="seccion">Por sección</option><option value="completo">Completo</option></select></Field>
+      {tipo === "seccion" && <Field label="Sección"><select className={inputCls} value={seccion} onChange={(e) => setSeccion(e.target.value)}><option value="">Elige…</option>{SECCIONES_WEB.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></Field>}
       {tipo === "familia" && <Field label="Familia"><select className={inputCls} value={familia} onChange={(e) => setFamilia(e.target.value)}><option value="">Elige…</option>{familias.map((f) => <option key={f}>{f}</option>)}</select></Field>}
       <Field label="Fecha"><input type="date" className={inputCls} value={fecha} onChange={(e) => setFecha(e.target.value)} /></Field>
       <Field label="Repetir"><select className={inputCls} value={repetir} onChange={(e) => setRepetir(e.target.value)}><option value="no">Una sola vez</option><option value="semanal">Cada semana</option><option value="mensual">Cada mes</option><option value="trimestral">Cada trimestre</option><option value="anual">Cada año</option></select></Field>
