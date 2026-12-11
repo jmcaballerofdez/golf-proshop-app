@@ -1350,7 +1350,9 @@ function Caja({ caja, ventas, empleados, esSuper, currentUser }) {
     await guardarDocId("proshop_caja", hoyId, { estado: "abierta" });
   }
 
-  const historial = caja.datos.filter((c) => c.fecha !== hoyId).slice(0, 10);
+  const [diasHistorial, setDiasHistorial] = useState(10);
+  const historialTodo = caja.datos.filter((c) => c.fecha !== hoyId);
+  const historial = historialTodo.slice(0, diasHistorial);
 
   return (
     <div>
@@ -1431,15 +1433,31 @@ function Caja({ caja, ventas, empleados, esSuper, currentUser }) {
       <Tarjeta className="p-6">
         <p className="font-medium text-[#111827] mb-3">Historial de cajas</p>
         <div className="space-y-2">
-          {historial.map((c) => (
-            <div key={c.id} className="flex items-center justify-between text-sm py-1.5 border-b border-[#E5E7EB] last:border-0">
-              <span className="text-[#111827]">{fechaCorta(c.fecha)}</span>
-              <span className="text-[#4B5563]">{c.estado === "cerrada" ? "Cerrada" : "Abierta"}</span>
-              <span className="text-[#4B5563] text-xs hidden sm:block">{c.desglosePago ? Object.entries(c.desglosePago).filter(([, v]) => v > 0).map(([m, v]) => `${nombreMetodo(m)} ${euros(v)}`).join(" · ") : (c.totalVentas != null ? `Total ${euros(c.totalVentas)}` : "")}{totalRetiradas(c) > 0 ? ` · Retirado ${euros(totalRetiradas(c))}` : ""}</span>
-              {c.estado === "cerrada" ? <ResumenDiferencia diferencia={c.diferencia || 0} /> : <Badge tone="ambar">Sin cerrar</Badge>}
-            </div>
-          ))}
+          {historial.map((c) => {
+            const rets = Array.isArray(c.retiradas) ? c.retiradas : [];
+            return (
+              <div key={c.id} className="text-sm py-2 border-b border-[#E5E7EB] last:border-0">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <span className="text-[#111827] font-medium w-24">{fechaCorta(c.fecha)}</span>
+                  <span className="text-[#4B5563] w-20">{c.estado === "cerrada" ? "Cerrada" : "Abierta"}</span>
+                  <span className="text-[#4B5563] text-xs flex-1 min-w-[200px]">{c.desglosePago ? Object.entries(c.desglosePago).filter(([, v]) => v > 0).map(([m, v]) => `${nombreMetodo(m)} ${euros(v)}`).join(" · ") : (c.totalVentas != null ? `Total ${euros(c.totalVentas)}` : "")}</span>
+                  <span className={cx("text-xs font-semibold whitespace-nowrap", totalRetiradas(c) > 0 ? "text-[#92400E]" : "text-[#9CA3AF]")}>Retiradas: {euros(totalRetiradas(c))}</span>
+                  {c.estado === "cerrada" ? <ResumenDiferencia diferencia={c.diferencia || 0} /> : <Badge tone="ambar">Sin cerrar</Badge>}
+                </div>
+                {rets.length > 0 && (
+                  <div className="mt-1.5 ml-0 sm:ml-24 space-y-1">
+                    {rets.map((r) => (
+                      <p key={r.id} className={cx("text-xs text-[#4B5563] bg-[#FFFBEB] border border-[#FDE68A] rounded-md px-2.5 py-1", r.anulada && "opacity-60")}>
+                        💶 <b className={cx("text-[#111827]", r.anulada && "line-through")}>{euros(r.importe)}</b> · {r.motivo}{r.nota ? ` · ${r.nota}` : ""} · {r.empleadoNombre}{r.fecha ? " · " + new Date(r.fecha).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }) : ""}{r.anulada ? ` · anulada${r.anuladaPor ? " por " + r.anuladaPor : ""}` : ""}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
           {historial.length === 0 && <p className="text-sm text-[#4B5563]">Todavía no hay días anteriores registrados.</p>}
+          {historialTodo.length > diasHistorial && <button className="text-sm text-[#2563EB] underline mt-2" onClick={() => setDiasHistorial((n) => n + 20)}>Ver más días</button>}
         </div>
       </Tarjeta>
 
