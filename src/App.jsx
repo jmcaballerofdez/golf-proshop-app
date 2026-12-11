@@ -379,6 +379,15 @@ function esHoy(ts) {
 const ROLES_PERMITIDOS_PROSHOP = ["proshop", "recepcion", "responsable_recepcion", "superadmin"];
 function docUsuario(uid) { return doc(db, "Usuarios", uid); }
 
+async function asegurarPermisoClub(user) {
+  try {
+    const tok = await user.getIdTokenResult();
+    if (tok.claims?.clubId === CLUB_ID) return;
+    await httpsCallable(getFunctions(app), "asegurarClubClaim")();
+    await user.getIdToken(true); // recarga la sesión con el permiso nuevo
+  } catch (err) { console.error("No se pudo asegurar el permiso de club:", err); }
+}
+
 function useAuthProshop() {
   const [currentUser, setCurrentUser] = useState(null);
   const [userRole, setUserRole] = useState(null);
@@ -391,7 +400,11 @@ function useAuthProshop() {
       if (user) {
         try {
           const snap = await getDoc(docUsuario(user.uid));
-          setUserRole(snap.exists() ? (snap.data().role || "pendiente") : "pendiente");
+          const rol = snap.exists() ? (snap.data().role || "pendiente") : "pendiente";
+          // Las cuentas de empleado (recepción, etc.) necesitan el permiso de club
+          // (clubId) en su sesión: sin él, Firestore responde "permisos insuficientes".
+          if (rol !== "superadmin" && ROLES_PERMITIDOS_PROSHOP.includes(rol)) await asegurarPermisoClub(user);
+          setUserRole(rol);
         } catch (err) {
           console.error("Error al cargar rol:", err);
           setUserRole("pendiente");
@@ -2839,12 +2852,12 @@ function codigoBono() {
   const L = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   return "BR-" + Array.from({ length: 6 }, () => L[Math.floor(Math.random() * L.length)]).join("");
 }
-function ModalNuevoBono({ open, onClose, clientes }) {
+function ModalNuevoBono({ open, onClose, clientes, clienteInicial = null }) {
   const vacio = { nombre: "", importe: "", fechaCaducidad: "", notas: "" };
   const [f, setF] = useState(vacio);
   const [cliente, setCliente] = useState(null);
   const [guardando, setGuardando] = useState(false);
-  useEffect(() => { if (open) { setF(vacio); setCliente(null); setGuardando(false); } }, [open]);
+  useEffect(() => { if (open) { setF(vacio); setCliente(clienteInicial); setGuardando(false); } }, [open]);
   if (!open) return null;
   async function guardar() {
     const importe = r2(parseFloat(String(f.importe).replace(",", ".")) || 0);
@@ -2862,7 +2875,11 @@ function ModalNuevoBono({ open, onClose, clientes }) {
         movimientos: [{ tipo: "alta", importe, fecha: new Date().toISOString() }],
       });
       onClose();
-    } catch (e) { alert("No se pudo crear el bono: " + (e?.message || e)); setGuardando(false); }
+    } catch (e) {
+      const sinPermiso = String(e?.code || e?.message || "").includes("permission");
+      alert(sinPermiso ? "No se pudo crear el bono: tu sesión no tiene permiso todavía. Cierra sesión, vuelve a entrar y prueba de nuevo." : "No se pudo crear el bono: " + (e?.message || e));
+      setGuardando(false);
+    }
   }
   return (
     <Modal open={open} onClose={onClose} title="Nuevo bono regalo">
@@ -3343,7 +3360,7 @@ function SelectorCliente({ clientes, value, onChange }) {
               <p className="text-xs text-[#4B5563]">{[c.numeroSocio && "Socio " + c.numeroSocio, c.telefono].filter(Boolean).join(" · ") || "—"}</p>
             </button>
           ))}
-          {resultados.length === 0 && <p className="px-3.5 py-2.5 text-sm text-[#4B5563]">Sin coincidencias.</p>}
+          {resultados.length === 0 && <p className="px-3.5 py-2.5 text-sm text-[#4B5563]">{clientes.cargando ? "Cargando clientes…" : clientes.datos.length === 0 ? "No se han podido cargar los clientes. Cierra sesión y vuelve a entrar." : "Sin coincidencias."}</p>}
         </div>
       )}
     </div>
@@ -3648,6 +3665,7 @@ function csvCelda(v) {
 
 function Clientes({ clientes, ventas, userRole }) {
   const esSuper = userRole === "superadmin";
+  const [bonoPara, setBonoPara] = useState(null);
   const [q, setQ] = useState("");
   const [tipo, setTipo] = useState("");
   const [etiqueta, setEtiqueta] = useState("");
@@ -3804,6 +3822,7 @@ function Clientes({ clientes, ventas, userRole }) {
                 <td className="px-5 py-3">{c.aceptaComunicaciones ? <Badge tone="verde">Sí</Badge> : <Badge>No</Badge>}</td>
                 <td className="px-5 py-3 font-semibold" style={{ color: PRIMARY }}>{gastoPorCliente[c.id] ? euros(gastoPorCliente[c.id]) : "—"}</td>
                 <td className="px-3 py-3 whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
+                  {ROLES_BONOS.includes(userRole) && <button onClick={() => setBonoPara(c)} title="Regalar un bono a este cliente" className="p-1.5 text-[#4B5563] hover:text-[#2563EB] rounded-lg hover:bg-white transition-colors"><Gift size={15} /></button>}
                   <button onClick={() => setEditandoId(c.id)} title="Editar" className="p-1.5 text-[#4B5563] hover:text-[#111827] rounded-lg hover:bg-white transition-colors"><Pencil size={15} /></button>
                   <button onClick={() => eliminarCliente(c)} title="Eliminar" className="p-1.5 text-[#4B5563] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
                 </td>
@@ -3816,6 +3835,7 @@ function Clientes({ clientes, ventas, userRole }) {
       </Tarjeta>
 
       <ModalCliente open={!!editandoId} onClose={() => setEditandoId(null)} cliente={editando} ventas={ventas} tipos={tipos} clientes={clientes.datos} />
+      <ModalNuevoBono open={!!bonoPara} onClose={() => setBonoPara(null)} clientes={clientes} clienteInicial={bonoPara} />
     </div>
   );
 }
@@ -5974,6 +5994,17 @@ function Informes({ ventas, productos, caja, entradas, seccionInicial = "resumen
 
 export default function App() {
   const { currentUser, userRole, modulosActivos, cargandoAuth } = useAuthProshop();
+  if (cargandoAuth) return <CargandoAuth />;
+  if (!currentUser) return <Login />;
+  if (!ROLES_PERMITIDOS_PROSHOP.includes(userRole)) return <AccesoPendiente email={currentUser.email} />;
+  if (userRole !== "superadmin" && modulosActivos && modulosActivos.proshop === false) {
+    return <ModuloDesactivado email={currentUser.email} />;
+  }
+  // Los datos se empiezan a leer solo con la sesión ya iniciada y con permiso.
+  return <AppProshop key={currentUser.uid} currentUser={currentUser} userRole={userRole} />;
+}
+
+function AppProshop({ currentUser, userRole }) {
   const [vista, setVista] = useState("panel");
   const [sidebarAbierto, setSidebarAbierto] = useState(false);
 
@@ -5999,13 +6030,6 @@ export default function App() {
     ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", clientes: "Clientes", bonos: "Bonos regalo", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
     entradas: "Entradas de mercancía", informes: "Informes",
   };
-
-  if (cargandoAuth) return <CargandoAuth />;
-  if (!currentUser) return <Login />;
-  if (!ROLES_PERMITIDOS_PROSHOP.includes(userRole)) return <AccesoPendiente email={currentUser.email} />;
-  if (userRole !== "superadmin" && modulosActivos && modulosActivos.proshop === false) {
-    return <ModuloDesactivado email={currentUser.email} />;
-  }
 
   return (
     <div className="min-h-screen flex" style={{ background: BACKGROUND }}>
