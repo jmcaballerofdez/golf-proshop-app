@@ -5657,6 +5657,8 @@ function MisTareasVista({ db, F, ink = "#f3f6f4", soft = "#c9d3cc" }) {
 // ═══════════════════════════════════════════════════════════════════
 const INV_COL = "proshop_inventarios";
 const INV_PROG = "proshop_inventario_prog";
+// Quién puede crear un recuento cuando quiera (por familias o productos concretos).
+const ROLES_INVENTARIO = ["superadmin", "responsable_recepcion", "recepcion", "proshop"];
 function lunesDe(d = new Date()) { const x = new Date(d); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
 function sumarPeriodo(iso, rep) {
   const d = new Date(iso + "T12:00:00");
@@ -5722,6 +5724,7 @@ function useInventariosAuto(productos, inventarios, programas) {
 
 function Inventarios({ productos, categorias, inventarios, programas, userRole, currentUser }) {
   const esSuper = userRole === "superadmin";
+  const puedeCrear = ROLES_INVENTARIO.includes(userRole);
   const [abierto, setAbierto] = useState(null);
   const [filtro, setFiltro] = useState("pendientes");
   const [modalNuevo, setModalNuevo] = useState(false);
@@ -5751,6 +5754,7 @@ function Inventarios({ productos, categorias, inventarios, programas, userRole, 
           <BotonSecundario onClick={() => setModalProg(true)} icon={Calendar}>Programar</BotonSecundario>
           <BotonPrimario onClick={() => setModalNuevo(true)}>Nuevo recuento</BotonPrimario>
         </div>}
+        {!esSuper && puedeCrear && <BotonPrimario onClick={() => setModalNuevo(true)}>Nuevo recuento</BotonPrimario>}
       </Cabecera>
 
       {esSuper && (
@@ -5784,14 +5788,14 @@ function Inventarios({ productos, categorias, inventarios, programas, userRole, 
               </div>
               <div className="flex items-center gap-2">
                 {i.estado !== "pendiente" && <span className={cx("text-sm font-semibold", r.dif ? "text-[#C64B3F]" : "text-[#2E7D4F]")}>{r.dif ? `${r.dif} con diferencia (${r.uds > 0 ? "+" : ""}${r.uds} uds · ${eurInv(r.valor)})` : "Todo cuadra"}</span>}
-                <Badge tone={i.estado === "pendiente" ? "ambar" : i.estado === "ajustado" ? "verde" : "dorado"}>{i.estado === "pendiente" ? "Pendiente" : i.estado === "ajustado" ? "Stock ajustado" : "Contado"}</Badge>
+                <Badge tone={i.estado === "pendiente" ? "ambar" : i.estado === "ajustado" ? "verde" : "dorado"}>{i.estado === "pendiente" ? ((i.fecha || "") > fechaId() ? "Programado" : "Pendiente") : i.estado === "ajustado" ? "Stock ajustado" : "Contado"}</Badge>
               </div>
             </div>
           </Tarjeta>
         ); })}
       </div>
 
-      <ModalNuevoRecuento open={modalNuevo} onClose={() => setModalNuevo(false)} productos={productos} familias={familias} />
+      <ModalNuevoRecuento open={modalNuevo && puedeCrear} onClose={() => setModalNuevo(false)} productos={productos} familias={familias} esSuper={esSuper} currentUser={currentUser} />
       <ImportarConteoGm open={modalGm && esSuper} onClose={() => setModalGm(false)} productos={productos} currentUser={currentUser} onCreado={(id) => id && setAbierto(id)} />
       <ModalProgramarInventario open={modalProg} onClose={() => setModalProg(false)} familias={familias} semanal={semanal} />
     </div>
@@ -5905,8 +5909,9 @@ function ImportarConteoGm({ open, onClose, productos, currentUser, onCreado }) {
   );
 }
 
-function ModalNuevoRecuento({ open, onClose, productos, familias }) {
+function ModalNuevoRecuento({ open, onClose, productos, familias, esSuper = true, currentUser }) {
   const [tipo, setTipo] = useState("mixto");
+  const [fecha, setFecha] = useState(fechaId());
   const [famSel, setFamSel] = useState([]); // familias elegidas (a medida)
   const [marSel, setMarSel] = useState([]); // marcas elegidas (a medida)
   const [familia, setFamilia] = useState("");
@@ -5916,7 +5921,7 @@ function ModalNuevoRecuento({ open, onClose, productos, familias }) {
   const [busca, setBusca] = useState("");
   const [aviso, setAviso] = useState("");
   const [creando, setCreando] = useState(false);
-  useEffect(() => { if (open) { setElegidos([]); setFamSel([]); setMarSel([]); setBusca(""); setAviso(""); setCreando(false); } }, [open]);
+  useEffect(() => { if (open) { setElegidos([]); setFamSel([]); setMarSel([]); setBusca(""); setAviso(""); setCreando(false); setFecha(fechaId()); if (!esSuper) setTipo("mixto"); } }, [open]);
   if (!open) return null;
   const activos = productos.datos.filter((p) => p.activo !== false);
   const marcas = [...new Set(activos.map(marcaDe).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
@@ -5951,25 +5956,32 @@ function ModalNuevoRecuento({ open, onClose, productos, familias }) {
       titulo = partes.length ? "Inventario de " + (partes.length <= 3 ? partes.join(", ") : `${partes.length} familias/marcas`) + (elegidos.length ? ` + ${elegidos.length} producto(s)` : "") : lista.length === 1 ? "Recuento de " + lista[0].nombre : `Recuento de ${lista.length} productos`;
     }
     if (tipo === "aleatorio") { lista = barajar(activos).slice(0, Math.max(1, Number(cantidad) || 20)); titulo = "Recuento aleatorio"; }
+    if (!fecha || fecha < fechaId()) { alert("Elige el día del recuento (hoy o un día futuro)."); return; }
     if (!lista.length) { alert(tipo === "mixto" ? "Elige al menos una familia, una marca o un producto." : tipo === "productos" ? "Añade al menos un producto." : "No hay productos en esa selección."); return; }
     setCreando(true);
     try {
-      await crearDoc(INV_COL, { tipo, familia: tipo === "familia" ? familia : "", ...(tipo === "mixto" ? { familias: famSel, marcas: marSel } : {}), seccion: tipo === "seccion" ? seccion : "", titulo, fecha: fechaId(), estado: "pendiente", items: itemsDe(lista) });
+      await crearDoc(INV_COL, { tipo, familia: tipo === "familia" ? familia : "", ...(tipo === "mixto" ? { familias: famSel, marcas: marSel } : {}), seccion: tipo === "seccion" ? seccion : "", titulo, fecha, stockTomadoEl: fechaId(), creadoPor: currentUser?.email || "", estado: "pendiente", items: itemsDe(lista) });
       onClose();
     } catch (e) { alert("No se pudo crear el recuento. Revisa la conexión."); setCreando(false); }
   }
   return (
-    <Modal open={open} onClose={onClose} title="Nuevo recuento ahora">
-      <Field label="Tipo">
-        <select className={inputCls} value={tipo} onChange={(e) => setTipo(e.target.value)}>
-          <option value="mixto">A medida (elegir familias, marcas y productos)</option>
-          <option value="familia">Por familia</option>
-          <option value="seccion">Por sección</option>
-          <option value="productos">Por producto (elegir uno o varios)</option>
-          <option value="aleatorio">Aleatorio</option>
-          <option value="completo">Completo (todos los productos)</option>
-        </select>
-      </Field>
+    <Modal open={open} onClose={onClose} title="Nuevo recuento">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+        <Field label="Tipo">
+          <select className={inputCls} value={tipo} onChange={(e) => setTipo(e.target.value)}>
+            <option value="mixto">A medida (familias, marcas y productos)</option>
+            <option value="familia">Por familia</option>
+            <option value="productos">Por producto (uno o varios)</option>
+            {esSuper && <option value="seccion">Por sección</option>}
+            {esSuper && <option value="aleatorio">Aleatorio</option>}
+            {esSuper && <option value="completo">Completo (todos los productos)</option>}
+          </select>
+        </Field>
+        <Field label="Día del recuento">
+          <input type="date" min={fechaId()} className={inputCls} value={fecha} onChange={(e) => setFecha(e.target.value)} />
+        </Field>
+      </div>
+      {fecha > fechaId() && <p className="text-xs text-[#4B5563] -mt-2 mb-3">Quedará pendiente y se podrá contar a partir del {fechaInv(fecha)}.</p>}
       {tipo === "familia" && <Field label="Familia"><select className={inputCls} value={familia} onChange={(e) => setFamilia(e.target.value)}><option value="">Elige…</option>{familias.map((f) => <option key={f}>{f}</option>)}</select></Field>}
       {tipo === "seccion" && <>
         <Field label="Sección"><select className={inputCls} value={seccion} onChange={(e) => setSeccion(e.target.value)}><option value="">Elige…</option>{secciones.map(([id, n]) => <option key={id} value={id}>{n} ({productosDeSeccion(activos, id).length})</option>)}</select></Field>
@@ -6184,8 +6196,9 @@ function RecuentoInventario({ inv, productos, categorias, esSuper, currentUser, 
   const version = useRef(0);
   const scanRef = useRef(null);
   useEffect(() => { setItems(inv.items || []); setSinGuardar(false); setLecturas([]); }, [inv.id, inv.estado]);
-  const editable = inv.estado === "pendiente";
-  const verSistema = esSuper || !editable; // el personal cuenta "a ciegas"
+  const antesDeTiempo = inv.estado === "pendiente" && (inv.fecha || "") > fechaId();
+  const editable = inv.estado === "pendiente" && !antesDeTiempo;
+  const verSistema = esSuper || inv.estado !== "pendiente"; // el personal cuenta "a ciegas"
   const prodPorId = useMemo(() => new Map(productos.datos.map((p) => [p.id, p])), [productos.datos]);
   const t = normTxt(buscar), tc = normCodigo(buscar);
   const filtrados = items.filter(pasaVer(ver)).filter((x) => !t || normTxt(x.nombre + " " + x.categoria).includes(t) || (tc && normCodigo(x.codigo).includes(tc)));
@@ -6194,6 +6207,14 @@ function RecuentoInventario({ inv, productos, categorias, esSuper, currentUser, 
   const unidades = items.reduce((s, x) => s + (Number(x.contado) || 0), 0);
   const dif = items.filter((x) => x.contado != null && x.contado !== x.stockSistema);
 
+  // Recuento creado días antes: al llegar su día (y antes de contar nada) se toma el stock de ese día.
+  useEffect(() => {
+    if (!editable || productos.cargando || !inv.stockTomadoEl || inv.stockTomadoEl >= fechaId()) return;
+    if ((inv.items || []).some((x) => x.contado != null)) return;
+    const nuevos = (inv.items || []).map((x) => { const p = prodPorId.get(x.id); return p ? { ...x, stockSistema: Number(p.stockActual) || 0 } : x; });
+    setItems(nuevos);
+    actualizarDoc(INV_COL, inv.id, { items: nuevos, stockTomadoEl: fechaId() }).catch((e) => console.warn("stock del recuento:", e));
+  }, [inv.id, editable, productos.cargando]);
   function cambiar(fn) { version.current++; setItems(fn); setSinGuardar(true); }
   function poner(id, v) { cambiar((l) => l.map((x) => x.id === id ? { ...x, contado: v === "" || v == null ? null : Math.max(0, Number(v)) } : x)); }
   async function guardar(extra = {}) {
@@ -6302,9 +6323,10 @@ function RecuentoInventario({ inv, productos, categorias, esSuper, currentUser, 
           {editable && <BotonPrimario onClick={finalizar} icon={null}>Finalizar recuento</BotonPrimario>}
           {esSuper && inv.estado === "cerrado" && <BotonPrimario onClick={ajustar} icon={null}>Aplicar ajustes de stock</BotonPrimario>}
           {esSuper && inv.estado === "cerrado" && <BotonSecundario onClick={() => actualizarDoc(INV_COL, inv.id, { estado: "pendiente" })}>Reabrir</BotonSecundario>}
-          {esSuper && <BotonSecundario onClick={async () => { if (confirm("¿Borrar este recuento?")) { await borrarDoc(INV_COL, inv.id); onVolver(); } }}>Borrar</BotonSecundario>}
+          {(esSuper || (inv.estado === "pendiente" && contados === 0 && inv.creadoPor && inv.creadoPor === currentUser?.email)) && <BotonSecundario onClick={async () => { if (confirm("¿Borrar este recuento?")) { await borrarDoc(INV_COL, inv.id); onVolver(); } }}>Borrar</BotonSecundario>}
         </div>
       </Cabecera>
+      {antesDeTiempo && <Tarjeta className="p-4 mb-4 text-sm text-[#92400E] bg-[#FFFBEB]">📅 Este recuento es para el <b>{fechaInv(inv.fecha)}</b>. Se podrá empezar a contar ese día.</Tarjeta>}
       {inv.estado !== "pendiente" && (
         <Tarjeta className="p-4 mb-4">
           <p className="text-sm text-[#111827]">{dif.length ? <>⚠️ <b>{dif.length}</b> productos con diferencia · {dif.reduce((s, x) => s + x.contado - x.stockSistema, 0)} uds · {eurInv(dif.reduce((s, x) => s + (x.contado - x.stockSistema) * x.precio, 0))} (precio venta sin IVA)</> : "✅ Todo cuadra con el sistema."}</p>
