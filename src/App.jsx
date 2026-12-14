@@ -1773,7 +1773,7 @@ function datosCopia(p) {
   return { ...resto, codigoBarras: "", stockActual: 0, web: { ...WEB_VACIO, ...(p?.web || {}), publicar: false } };
 }
 const nuevoIdProducto = () => doc(coleccionClub("proshop_productos")).id;
-function ModalProducto({ open, onClose, producto, plantilla, categorias, productos = [], onGuardado, onDuplicar }) {
+function ModalProducto({ open, onClose, producto, plantilla, categorias, productos = [], onGuardado, onDuplicar, campanas = [] }) {
   const vacio = { nombre: "", categoria: categorias[0]?.nombre || "", precioVentaSinIVA: "", porcentajeIVA: IVA_DEFECTO, codigoBarras: "", imagen: "", stockActual: 0, stockMinimo: 3, unidad: "ud", proveedor: "", precioCoste: "", color: "", talla: "", activo: true, web: WEB_VACIO };
   const [form, setForm] = useState(vacio);
   // Cada producto nuevo lleva su propio ID (antes se repetía si se creaban dos seguidos).
@@ -1883,6 +1883,16 @@ function ModalProducto({ open, onClose, producto, plantilla, categorias, product
         </Field>
       </div>
       <label className="flex items-center gap-2 text-sm text-[#111827] mb-4"><input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={form.activo !== false} onChange={(e) => setForm({ ...form, activo: e.target.checked })} /> Producto activo (si lo desmarcas, deja de salir en el TPV y en los inventarios, pero no se borra)</label>
+      {producto && (() => {
+        const ofs = ofertasDeProducto({ ...producto, ...form, precioVentaSinIVA: numTxt(form.precioVentaSinIVA), porcentajeIVA: numTxt(form.porcentajeIVA) }, campanas).filter((o) => o.estado !== "caducada");
+        if (!ofs.length) return null;
+        return (
+          <div className="mb-4 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm">
+            <p className="font-semibold text-[#991B1B] mb-1">Ofertas de este producto · PVP {euros(precioConIVA)}</p>
+            {ofs.map((o) => <p key={o.campana.id} className={o.estado === "vigente" && o.rebaja ? "text-[#991B1B]" : "text-[#92400E]"}>{o.estado === "vigente" && o.rebaja ? "🏷️ " : "⚠ "}{textoOfertaProducto(o)}</p>)}
+          </div>
+        );
+      })()}
       <EditorAccesorios ids={form.accesorios || []} setIds={(ids) => setForm((f) => ({ ...f, accesorios: ids }))} productos={productos} productoId={productoId} />
       <SeccionTiendaOnline web={form.web || WEB_VACIO} setWeb={(upd) => setForm((f) => ({ ...f, web: typeof upd === "function" ? upd(f.web || WEB_VACIO) : upd }))} productoId={productoId} nombreTPV={form.nombre} precioTPV={precioConIVA} familia={form.categoria} />
       <div className="pt-2 flex gap-2 flex-wrap">
@@ -2129,7 +2139,8 @@ function MovimientosStock({ productos, empleados }) {
 }
 
 function Productos({ productos, categorias, ofertas }) {
-  const campanasHoy = (ofertas?.datos || []).filter((c) => estadoCampana(c) === "vigente");
+  const campanas = ofertas?.datos || [];
+  const campanasHoy = campanas.filter((c) => estadoCampana(c) === "vigente");
   const [ajustando, setAjustando] = useState(null); // id del producto
   const [modal, setModal] = useState(null); // null | {} | producto
   const [rapido, setRapido] = useState(null);
@@ -2186,7 +2197,11 @@ function Productos({ productos, categorias, ofertas }) {
                   <td className="px-3 py-3 text-[#4B5563]">{p.categoria}</td>
                   <td className="px-3 py-3 text-[#111827] font-medium whitespace-nowrap">{(() => {
                     const pv = precioVigente(p, campanasHoy, new Date());
-                    if (!pv.campana) return euros(conIVA);
+                    if (!pv.campana) {
+                      // Hay oferta para este producto pero no se aplica hoy: se avisa del motivo.
+                      const otra = ofertasDeProducto(p, campanas).find((o) => o.estado !== "caducada");
+                      return <>{euros(conIVA)}{otra && <span className="block text-[10px] font-semibold text-[#A16207] max-w-[150px] whitespace-normal" title={textoOfertaProducto(otra)}>⚠ {otra.estado === "programada" ? "Oferta desde " + fechaInv(otra.campana.fechaInicio) : otra.estado === "pausada" ? "Oferta pausada" : "Oferta sin rebaja"}</span>}</>;
+                    }
                     return <span title={"Oferta: " + (pv.campana.nombre || textoDescuento(pv.campana, euros))}>
                       <span className="block text-xs text-[#9CA3AF] line-through">{euros(pv.precioOriginalConIVA)}</span>
                       <span className="block text-[#C64B3F] font-semibold">{euros(pv.precioConIVA)}</span>
@@ -2210,7 +2225,7 @@ function Productos({ productos, categorias, ofertas }) {
         </table>
       </Tarjeta>
 
-      <ModalProducto open={!!modal} onClose={() => setModal(null)} producto={modal?.id ? modal : null} plantilla={modal?.plantilla || null} categorias={categorias.datos} productos={productos.datos} onDuplicar={(p) => setModal({ plantilla: p })} />
+      <ModalProducto open={!!modal} onClose={() => setModal(null)} producto={modal?.id ? modal : null} plantilla={modal?.plantilla || null} categorias={categorias.datos} productos={productos.datos} onDuplicar={(p) => setModal({ plantilla: p })} campanas={campanas} />
       <ModalEdicionRapida producto={rapido} onClose={() => setRapido(null)} categorias={categorias.datos} productos={productos.datos} onFichaCompleta={setModal} />
       <ModalAjusteStock producto={ajustando && productos.datos.find((x) => x.id === ajustando)} onClose={() => setAjustando(null)} />
     </div>
@@ -4997,6 +5012,23 @@ function ModalOferta({ open, onClose, oferta, productos, categorias }) {
   );
 }
 
+// Para un producto: cada campaña que lo incluye, con su estado y el precio que le deja.
+function ofertasDeProducto(producto, campanas) {
+  const pvp = pvpConIVA(producto);
+  return (campanas || []).filter((c) => aplicaAProducto(c, producto)).map((c) => {
+    const precio = aplicarDescuento(pvp, c);
+    return { campana: c, estado: estadoCampana(c), precio, rebaja: precio < pvp - 0.004 };
+  });
+}
+// Resumen de una oferta de un producto en texto (para avisos).
+function textoOfertaProducto(o) {
+  const c = o.campana, n = c.nombre ? `«${c.nombre}»` : "La oferta";
+  if (o.estado === "programada") return `${n} empieza el ${fechaInv(c.fechaInicio)}.`;
+  if (o.estado === "pausada") return `${n} está pausada (casilla «Campaña activa» desmarcada).`;
+  if (o.estado === "caducada") return `${n} terminó el ${fechaInv(c.fechaFin)}.`;
+  if (!o.rebaja) return `${n} está en vigor pero no baja el precio (revisa el valor: ${textoDescuento(c, euros)}).`;
+  return `${n}: ${euros(o.precio)} hasta ${c.fechaFin ? "el " + fechaInv(c.fechaFin) : "nuevo aviso"}.`;
+}
 const ESTADOS_CAMPANA = { vigente: ["En vigor", "verde"], programada: ["Programada", "dorado"], caducada: ["Terminada", "neutral"], pausada: ["Pausada", "ambar"] };
 
 function Ofertas({ ofertas, productos, categorias }) {
@@ -5033,6 +5065,12 @@ function Ofertas({ ofertas, productos, categorias }) {
                   {textoDescuento(o, euros)}
                 </p>
                 {equivalenciaCampana(o, productos.datos) && <p className="text-xs font-medium mt-1" style={{ color: PRIMARY }}>{equivalenciaCampana(o, productos.datos)}</p>}
+                {(() => {
+                  const afect = productos.datos.filter((p) => aplicaAProducto(o, p));
+                  if (!afect.length) return <p className="text-xs font-semibold text-[#C64B3F] mt-1">⚠ No afecta a ningún producto (revisa los productos o categorías elegidos).</p>;
+                  if (!afect.some((p) => aplicarDescuento(pvpConIVA(p), o) < pvpConIVA(p) - 0.004)) return <p className="text-xs font-semibold text-[#C64B3F] mt-1">⚠ No baja el precio de ningún producto (el precio especial es igual o mayor que el PVP).</p>;
+                  return <p className="text-xs text-[#4B5563] mt-1">{afect.length} producto(s){afect.length <= 3 ? ": " + afect.map((p) => `${p.nombre} ${euros(pvpConIVA(p))} → ${euros(aplicarDescuento(pvpConIVA(p), o))}`).join(" · ") : ""}</p>;
+                })()}
                 <p className="text-xs text-[#4B5563] mt-2 mb-4">{o.fechaInicio || "Sin inicio"} → {o.fechaFin || "Sin fin"}</p>
                 <div className="flex items-center gap-1.5 pt-3 border-t border-[#F0F1F3]">
                   <button onClick={() => setModal(o)} className="p-1.5 text-[#4B5563] hover:text-[#111827] rounded-lg hover:bg-[#F3F4F6] transition-colors"><Pencil size={15} /></button>
