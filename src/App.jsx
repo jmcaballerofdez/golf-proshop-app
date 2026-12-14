@@ -1485,6 +1485,22 @@ const SECCIONES_WEB = [
   ["bolsas", "Bolsas"], ["junior", "Junior"], ["entrenamiento", "Entrenamiento"],
   ["accesorios", "Accesorios"], ["taller", "Grips y varillas"], ["club", "Ropa oficial del club"],
 ];
+// Sección de la web que encaja con la familia y el nombre del producto (para no dejarlo en «Accesorios» por error).
+const PISTAS_SECCION = [
+  ["junior", /junior|nino|infantil/], ["carros", /carro|trolley/], ["bolas", /\bbolas?\b|balls?\b/], ["guantes", /guante|glove/],
+  ["calzado", /zapat|calzado|shoe/], ["gorras", /gorra|visera|\bcap\b/], ["bolsas", /bolsa|\bbag\b/],
+  ["gps", /gps|medidor|telemetro|rangefinder/], ["taller", /grip|varilla|shaft/], ["entrenamiento", /entrenamiento|practica|training/],
+  ["palos", /\bpalos?\b|driver|hierro|putter|wedge|madera|hibrido/], ["ropa", /polo|camiseta|pantalon|chaqueta|jersey|sudadera|falda|chaleco|ropa|termica/],
+];
+function seccionSugerida(familia, nombre) {
+  for (const txt of [familia, nombre]) {
+    const t = normTxt(txt);
+    if (!t) continue;
+    const s = PISTAS_SECCION.find(([, re]) => re.test(t));
+    if (s) return s[0];
+  }
+  return "";
+}
 const WEB_VACIO = { publicar: false, nombre: "", seccion: "accesorios", marca: "", precioAnterior: "", nuevo: false, pedible: true, descripcion: "", fotos: [] };
 
 // Reduce la foto (máx. 1200 px, JPG) antes de subirla, para que la web cargue rápido.
@@ -1585,7 +1601,8 @@ function FotoProducto({ imagen, setImagen, productoId, nombre }) {
   );
 }
 
-function SeccionTiendaOnline({ web, setWeb, productoId, nombreTPV, precioTPV }) {
+function SeccionTiendaOnline({ web, setWeb, productoId, nombreTPV, precioTPV, familia }) {
+  const sugerida = seccionSugerida(familia, web.nombre || nombreTPV);
   const [subiendo, setSubiendo] = useState(false);
   const [error, setError] = useState("");
   const fotos = web.fotos || [];
@@ -1617,7 +1634,7 @@ function SeccionTiendaOnline({ web, setWeb, productoId, nombreTPV, precioTPV }) 
       <div className="flex items-center justify-between gap-3 mb-3">
         <div className="flex items-center gap-2 font-semibold text-[#111827]"><Globe size={17} /> Tienda online (shopgolf.eu)</div>
         <label className="flex items-center gap-2 cursor-pointer select-none">
-          <input type="checkbox" className="w-5 h-5 accent-[#2563EB]" checked={!!web.publicar} onChange={(e) => setWeb({ ...web, publicar: e.target.checked })} />
+          <input type="checkbox" className="w-5 h-5 accent-[#2563EB]" checked={!!web.publicar} onChange={(e) => setWeb({ ...web, publicar: e.target.checked, ...(e.target.checked && sugerida && (!web.seccion || web.seccion === "accesorios") ? { seccion: sugerida } : {}) })} />
           <span className={cx("text-sm font-medium", web.publicar ? "text-[#2E7D4F]" : "text-[#4B5563]")}>{web.publicar ? "Se vende en la web" : "No sale en la web"}</span>
         </label>
       </div>
@@ -1653,6 +1670,7 @@ function SeccionTiendaOnline({ web, setWeb, productoId, nombreTPV, precioTPV }) 
               <select className={inputCls} value={web.seccion} onChange={(e) => setWeb({ ...web, seccion: e.target.value })}>
                 {SECCIONES_WEB.map(([id, n]) => <option key={id} value={id}>{n}</option>)}
               </select>
+              {sugerida && sugerida !== web.seccion && <button type="button" onClick={() => setWeb({ ...web, seccion: sugerida })} className="text-xs text-[#2563EB] underline mt-1">¿Va en «{SECCIONES_WEB.find(([id]) => id === sugerida)?.[1]}»? Pulsa para cambiarlo</button>}
             </Field>
             <Field label="Marca">
               <input className={inputCls} value={web.marca} onChange={(e) => setWeb({ ...web, marca: e.target.value })} />
@@ -1866,7 +1884,7 @@ function ModalProducto({ open, onClose, producto, plantilla, categorias, product
       </div>
       <label className="flex items-center gap-2 text-sm text-[#111827] mb-4"><input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={form.activo !== false} onChange={(e) => setForm({ ...form, activo: e.target.checked })} /> Producto activo (si lo desmarcas, deja de salir en el TPV y en los inventarios, pero no se borra)</label>
       <EditorAccesorios ids={form.accesorios || []} setIds={(ids) => setForm((f) => ({ ...f, accesorios: ids }))} productos={productos} productoId={productoId} />
-      <SeccionTiendaOnline web={form.web || WEB_VACIO} setWeb={(upd) => setForm((f) => ({ ...f, web: typeof upd === "function" ? upd(f.web || WEB_VACIO) : upd }))} productoId={productoId} nombreTPV={form.nombre} precioTPV={precioConIVA} />
+      <SeccionTiendaOnline web={form.web || WEB_VACIO} setWeb={(upd) => setForm((f) => ({ ...f, web: typeof upd === "function" ? upd(f.web || WEB_VACIO) : upd }))} productoId={productoId} nombreTPV={form.nombre} precioTPV={precioConIVA} familia={form.categoria} />
       <div className="pt-2 flex gap-2 flex-wrap">
         <BotonPrimario onClick={() => guardar()} disabled={guardando}>{guardando ? "Guardando…" : "Guardar producto"}</BotonPrimario>
         {!producto && <BotonSecundario icon={Copy} onClick={() => guardar(true)}>Guardar y hacer otra copia</BotonSecundario>}
