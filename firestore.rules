@@ -1,103 +1,19 @@
 rules_version = '2';
+// Copia de las reglas PUBLICADAS en la consola de Firebase (proyecto
+// golf-ciudad-real-50819), compartidas por todas las apps de Golf B.
+// Se publican A MANO en la consola: este archivo solo sirve de referencia.
+// Ojo: NO hay regla general para clubes/{club}/*. Cada colección nueva
+// necesita su propio bloque o queda denegada.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isSuperAdmin() {
-      return request.auth != null &&
-        exists(/databases/$(database)/documents/Usuarios/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.role == 'superadmin';
-    }
-    // — Usuarios: cada quien solo puede leer su propio documento —
-    // y crear su PROPIO documento la primera vez (auto-vinculación por email).
-    // Nadie puede modificarlo ni borrarlo después, ni asignarse superadmin
-    // salvo la cuenta de email autorizada.
-    match /Usuarios/{uid} {
-      allow read: if request.auth != null
-        && (request.auth.uid == uid || isSuperAdmin());
-      allow create: if request.auth != null && (
-        // 1) Auto-vinculación: cada uno crea su PROPIO documento
-        (request.auth.uid == uid
-          && (
-            (request.resource.data.role in ['admin', 'superadmin']
-              && request.auth.token.email == 'jmcaballerofdez@gmail.com')
-            ||
-            (request.resource.data.role in ['alumno', 'profesor', 'tutor'])
-          ))
-        ||
-        // 2) El superadmin puede crear accesos de alumnos y tutores
-        //    (botón "🔑 Acceso" de Academia)
-        (isSuperAdmin()
-          && request.resource.data.role in ['alumno', 'tutor'])
-        ||
-        // 3) Un profesor o admin también puede crear accesos de
-        //    alumnos y tutores desde su panel
-        (exists(/databases/$(database)/documents/Usuarios/$(request.auth.uid))
-          && get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.role in ['profesor', 'admin']
-          && request.resource.data.role in ['alumno', 'tutor'])
-      );
-      allow update: if false;
-      allow delete: if isSuperAdmin();
-    }
-    // — Mi Facturación (personal de Jose, fuera del club) —
-    // Solo su propia cuenta puede leer o escribir aquí. Ninguna otra
-    // app ni usuario del club tiene acceso a esta colección: son sus
-    // facturas y presupuestos personales (jugador profesional, profesor
-    // de golf, comercio ShopGolf), separados de la contabilidad de
-    // Golf Ciudad Real C.D.
-    match /facturacion_personal/{document=**} {
-      allow read, write: if request.auth != null
-        && request.auth.token.email == "jmcaballerofdez@gmail.com";
-    }
-    // — Colecciones de Academia — requieren sesión iniciada —
-    // (antes estaban en "if true", abiertas a cualquiera sin login;
-    // esto incluía datos de alumnos menores de edad y sus tutores).
-    match /academia/{docId} {
-      allow read, write: if request.auth != null;
-    }
-    match /academia_clases/{docId} {
-      allow read, write: if request.auth != null;
-    }
-    match /academia_clases_email/{docId} {
-      allow read, write: if request.auth != null;
-    }
-    match /academia_emails/{docId} {
-      allow read, write: if request.auth != null;
-    }
-    match /academia_informes/{docId} {
-      allow read, write: if request.auth != null;
-    }
-    match /notificaciones/{docId} {
-      allow read, write: if request.auth != null;
-    }
-    match /registros_pendientes/{docId} {
-      // El alta de alumno nuevo se envía SIN haber iniciado sesión
-      // (a propósito — es el formulario público de "Solicita tu alta").
-      // Pero leer, modificar o borrar solicitudes ya enviadas sí
-      // requiere sesión (para que nadie pueda leer las de otros).
-      allow create: if true;
-      allow read, update, delete: if request.auth != null;
-    }
-    match /mensajes/{docId} {
-      allow read, write: if request.auth != null;
-    }
-    match /cf_manager/{docId} {
-      allow read, write: if request.auth != null;
-    }
-    // Ficha del club: nombre, si está activo, módulos comprados.
-    // Lectura: superadmin (cualquier club) o una sesión con ese clubId
-    // en su token. Escritura: solo superadmin — es quien decide qué
-    // módulos tiene contratados cada club desde el panel "Clubes" de
-    // Máster.
-    // Proshop · Bonos regalo (colección añadida en diciembre de 2026).
-    // Explícita para que funcione aunque las reglas publicadas no tengan
-    // la regla general de clubes/{clubId}/{coleccion}.
+    // Proshop · Bonos regalo
     match /clubes/{clubId}/proshop_bonos/{bonoId} {
       allow read, write: if request.auth != null && (
         request.auth.token.clubId == clubId ||
         get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.role == 'superadmin'
       );
     }
-    // Proshop · Proveedores y movimientos de stock (añadidas en diciembre de 2026).
-    // Explícitas por el mismo motivo que los bonos regalo.
+    // Proshop · Proveedores y movimientos de stock (diciembre de 2026)
     match /clubes/{clubId}/proshop_proveedores/{provId} {
       allow read, write: if request.auth != null && (
         request.auth.token.clubId == clubId ||
@@ -110,16 +26,402 @@ service cloud.firestore {
         get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.role == 'superadmin'
       );
     }
+    function isSuperAdmin() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/Usuarios/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.role == 'superadmin';
+    }
+    // Club del usuario segun su propio documento en Firestore (mismo campo
+    // y mismo valor por defecto que ya usa AuthContext.jsx en las apps:
+    // Usuarios/{uid}.tenantId, con "ciudad-real" como fallback). No depende
+    // de custom claims del token, que no todas las cuentas tienen.
+    function miClub() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/Usuarios/$(request.auth.uid))
+        && get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.get('tenantId', 'ciudad-real') == 'ciudad-real';
+    }
+
+    // — Usuarios —
+    // LECTURA: cada quien su propio documento; superadmin, admin y profesor
+    // pueden leer (vinculacion de hermanos por email).
+    // CREAR:
+    //   · el superadmin crea cuentas de cualquier rol (personal, alumnos...)
+    //   · admin/profesor solo crean alumno/tutor
+    //   · autoalta (primer acceso): solo con el email de la propia cuenta,
+    //     solo con campos conocidos, y nunca un rol de personal ni de profesor (los profesores los da de alta el superadmin). El rol
+    //     superadmin/admin solo lo puede autoasignar el email de Jose.
+    // MODIFICAR: el superadmin cualquiera; admin/profesor solo alumno/tutor
+    //   y SIN poder cambiarles el rol a otro distinto de alumno/tutor
+    //   (antes podian convertir una cuenta en admin).
+    // BORRAR: solo el superadmin.
+    match /Usuarios/{uid} {
+      allow read: if request.auth != null
+        && (request.auth.uid == uid
+            || isSuperAdmin()
+            || (exists(/databases/$(database)/documents/Usuarios/$(request.auth.uid))
+                && get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.role in ['admin', 'profesor']));
+      allow create: if request.auth != null && (
+        isSuperAdmin()
+        ||
+        (request.auth.uid == uid
+          && request.resource.data.email == request.auth.token.email
+          && request.resource.data.keys().hasOnly(['role', 'email', 'alumnoId', 'alumnoIds', 'alumnoNombre',
+               'profesorId', 'profesorNombre', 'tutorNombre', 'vinculadoAuto', 'fecha'])
+          && (
+            (request.resource.data.role in ['admin', 'superadmin']
+              && request.auth.token.email == 'jmcaballerofdez@gmail.com')
+            ||
+            (request.resource.data.role in ['alumno', 'tutor'])
+          ))
+        ||
+        (exists(/databases/$(database)/documents/Usuarios/$(request.auth.uid))
+          && get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.role in ['profesor', 'admin']
+          && request.resource.data.role in ['alumno', 'tutor'])
+      );
+      allow update: if request.auth != null
+        && (isSuperAdmin() || (
+          exists(/databases/$(database)/documents/Usuarios/$(request.auth.uid))
+          && get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.role in ['admin', 'profesor']
+          && resource.data.role in ['alumno', 'tutor']
+          && request.resource.data.role in ['alumno', 'tutor']
+        ));
+      allow delete: if isSuperAdmin();
+    }
+    // — Mi Facturación (personal de Jose, fuera del club) —
+    match /facturacion_personal/{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.token.email == "jmcaballerofdez@gmail.com";
+    }
+    // — Colecciones de Academia — requieren sesión Y pertenecer al club —
+    match /academia/{docId} {
+      allow read, write: if isSuperAdmin() || miClub();
+    }
+    match /academia_clases/{docId} {
+      allow read, write: if isSuperAdmin() || miClub();
+    }
+    match /academia_clases_email/{docId} {
+      allow read, write: if isSuperAdmin() || miClub();
+    }
+    match /academia_emails/{docId} {
+      allow read, write: if isSuperAdmin() || miClub();
+    }
+    match /academia_informes/{docId} {
+      allow read, write: if isSuperAdmin() || miClub();
+    }
+    match /notificaciones/{docId} {
+      allow read, write: if isSuperAdmin() || miClub();
+    }
+    match /registros_pendientes/{docId} {
+      // Formulario publico de alta online (sin sesion). Solo se admite un
+      // registro "pendiente", con fecha puesta por el servidor, nombre y
+      // tamano razonables. Lo lee/gestiona solo el personal del club.
+      allow create: if request.resource.data.pendienteActivacion == true
+        && request.resource.data.timestamp == request.time
+        && request.resource.data.nombre is string
+        && request.resource.data.nombre.size() > 1
+        && request.resource.data.nombre.size() < 150
+        && request.resource.data.keys().size() < 45;
+      allow read, update, delete: if isSuperAdmin() || miClub();
+    }
+    match /mensajes/{docId} {
+      allow read, write: if isSuperAdmin() || miClub();
+    }
+    match /cf_manager/{docId} {
+      allow read, write: if isSuperAdmin() || miClub();
+    }
+
+    // Ficha del club: nombre, si está activo, módulos comprados.
     match /clubes/{clubId} {
       allow read: if isSuperAdmin() || (request.auth != null && request.auth.token.clubId == clubId);
       allow write: if isSuperAdmin();
-      // Todo lo demás (mant_equipo, mant_tareas, mant_partes, mant_aplicaciones,
-      // mant_maquinaria, mant_fichajes, finanzas_*, proshop_*, y cualquier
-      // colección futura) vive aquí dentro. Un superadmin puede leer/escribir
-      // cualquier club; una sesión normal solo el suyo (por clubId en el token).
-      match /{coleccion}/{docId} {
-        allow read, write: if isSuperAdmin() || (request.auth != null && request.auth.token.clubId == clubId);
+
+      // Ayudantes de rol, solo disponibles dentro de este club.
+      function elRol() {
+        return get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.role;
       }
+      function miClubId() {
+        return request.auth != null && request.auth.token.clubId == clubId;
+      }
+      function tengoRol(roles) {
+        return miClubId() && exists(/databases/$(database)/documents/Usuarios/$(request.auth.uid)) && elRol() in roles;
+      }
+      // Nombre del empleado segun su ficha de Usuarios (es el que se guarda al fichar)
+      function miNombre() {
+        return get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.get('nombre', '');
+      }
+
+      // ══════════════════════════════════════════════════════════════════
+      //  REGLAS POR COLECCION (sin regla general)
+      //  Lo que no aparezca aqui queda DENEGADO. Cada rol solo accede a las
+      //  colecciones de su propia app. El superadmin accede a todo.
+      // ══════════════════════════════════════════════════════════════════
+      function esRecep()     { return tengoRol(['admin', 'responsable_recepcion', 'recepcion']); }
+      function esRecepGest() { return tengoRol(['admin', 'responsable_recepcion']); }
+      function esMant()      { return tengoRol(['admin', 'greenkeeper', 'mantenimiento', 'jardinero']); }
+      function esMantGest()  { return tengoRol(['admin', 'greenkeeper', 'mantenimiento']); }
+      function esProshop()   { return tengoRol(['admin', 'proshop', 'recepcion', 'responsable_recepcion']); }
+
+      // — RECEPCION —
+      match /recep_equipo/{docId} {
+        allow read: if isSuperAdmin() || esRecep();
+        allow write: if isSuperAdmin() || esRecepGest();
+      }
+      match /recep_tipos_tarea/{docId} {
+        allow read: if isSuperAdmin() || esRecep();
+        allow write: if isSuperAdmin() || tengoRol(['admin']);
+      }
+      match /recep_puntos_qr/{docId} {
+        allow read: if isSuperAdmin() || esRecep();
+        allow write: if isSuperAdmin() || tengoRol(['admin']);
+      }
+      match /recep_turnos/{docId} {
+        allow read: if isSuperAdmin() || esRecep();
+        allow write: if isSuperAdmin() || esRecepGest();
+      }
+      match /recep_tareas_asignadas/{docId} {
+        allow read: if isSuperAdmin() || esRecep();
+        allow write: if isSuperAdmin() || esRecepGest();
+      }
+      match /recep_config/{docId} {
+        allow read: if isSuperAdmin() || esRecep();
+        allow write: if isSuperAdmin() || esRecepGest();
+      }
+      match /recep_ventas_gf/{docId} {
+        allow read, write: if isSuperAdmin() || esRecep();
+      }
+      match /recep_ventas_proshop/{docId} {
+        allow read, write: if isSuperAdmin() || esRecep();
+      }
+      match /recep_incidencias/{docId} {
+        allow read, write: if isSuperAdmin() || esRecep();
+      }
+      match /recep_checklist_diario/{docId} {
+        allow read, write: if isSuperAdmin() || esRecep();
+      }
+      // Fichajes (PRIVADOS): cada empleado solo LEE y CREA los suyos (con su
+      // propio nombre). La responsable de recepcion puede leer los del
+      // departamento. Nadie salvo el superadmin puede modificar o borrar uno
+      // ya registrado (registro de jornada: lo registrado no se altera).
+      match /recep_fichajes/{docId} {
+        allow read: if isSuperAdmin() || esRecepGest()
+          || (esRecep() && resource.data.empleado == miNombre());
+        allow create: if isSuperAdmin()
+          || (esRecep() && request.resource.data.empleado == miNombre());
+        allow update, delete: if isSuperAdmin();
+      }
+      // Historial de correcciones de fichajes: solo superadmin.
+      match /recep_fichajes_log/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+      // Ausencias (PRIVADAS): cada empleado solo ve y solicita las suyas; la
+      // responsable ve y gestiona las del departamento.
+      match /recep_ausencias/{docId} {
+        allow read: if isSuperAdmin() || esRecepGest()
+          || (esRecep() && resource.data.empleado == miNombre());
+        allow create: if isSuperAdmin() || esRecepGest()
+          || (esRecep() && request.resource.data.estado == 'pendiente' && request.resource.data.empleado == miNombre());
+        allow update: if isSuperAdmin() || esRecepGest();
+        allow delete: if isSuperAdmin() || esRecepGest()
+          || (esRecep() && resource.data.estado == 'pendiente' && resource.data.empleado == miNombre());
+      }
+
+      // — MANTENIMIENTO —
+      match /mant_equipo/{docId} {
+        allow read: if isSuperAdmin() || esMant();
+        allow update: if isSuperAdmin() || esMant();
+        allow create, delete: if isSuperAdmin() || esMantGest();
+      }
+      match /mant_registro_trabajo/{docId} {
+        allow read, write: if isSuperAdmin() || esMant();
+      }
+      // Fichajes (PRIVADOS): cada operario solo LEE y CREA los suyos; el
+      // responsable (greenkeeper/mantenimiento) puede leer los del departamento.
+      // Solo el superadmin modifica, corrige o borra.
+      match /mant_fichajes/{docId} {
+        allow read: if isSuperAdmin() || esMantGest()
+          || (esMant() && resource.data.empleado == miNombre());
+        allow create: if isSuperAdmin()
+          || (esMant() && request.resource.data.empleado == miNombre());
+        allow update, delete: if isSuperAdmin();
+      }
+      match /mant_lecturas_caudalimetro/{docId} {
+        allow read, write: if isSuperAdmin() || esMant();
+      }
+      match /mant_partes/{docId} {
+        allow read, write: if isSuperAdmin() || esMant();
+      }
+      match /mant_planificacion/{docId} {
+        allow read, write: if isSuperAdmin() || esMant();
+      }
+      match /mant_maquinaria/{docId} {
+        allow read, write: if isSuperAdmin() || esMant();
+      }
+      match /mant_inventario/{docId} {
+        allow read, write: if isSuperAdmin() || esMant();
+      }
+      match /mant_caudalimetros/{docId} {
+        allow read: if isSuperAdmin() || esMant();
+        allow write: if isSuperAdmin() || esMantGest();
+      }
+      match /mant_tareas/{docId} {
+        allow read, write: if isSuperAdmin() || esMantGest();
+      }
+      match /mant_aplicaciones/{docId} {
+        allow read, write: if isSuperAdmin() || esMantGest();
+      }
+      match /mant_tipos_tarea/{docId} {
+        allow read: if isSuperAdmin() || esMant();
+        allow write: if isSuperAdmin() || tengoRol(['admin']);
+      }
+      match /mant_puntos_qr/{docId} {
+        allow read: if isSuperAdmin() || esMant();
+        allow write: if isSuperAdmin() || tengoRol(['admin']);
+      }
+      match /mant_config/{docId} {
+        allow read: if isSuperAdmin() || esMant();
+        allow write: if isSuperAdmin() || tengoRol(['admin']);
+      }
+      // Ausencias (PRIVADAS): cada operario solo ve y solicita las suyas; el
+      // responsable ve y gestiona las del departamento.
+      match /mant_ausencias/{docId} {
+        allow read: if isSuperAdmin() || esMantGest()
+          || (esMant() && resource.data.empleado == miNombre());
+        allow create: if isSuperAdmin() || esMantGest()
+          || (esMant() && request.resource.data.estado == 'Pendiente' && request.resource.data.empleado == miNombre());
+        allow update: if isSuperAdmin() || esMantGest();
+        allow delete: if isSuperAdmin() || esMantGest()
+          || (esMant() && resource.data.estado == 'Pendiente' && resource.data.empleado == miNombre());
+      }
+
+      // — PROSHOP —
+      match /proshop_empleados/{docId} {
+        allow read, write: if isSuperAdmin() || esProshop();
+      }
+      match /proshop_productos/{docId} {
+        allow read, write: if isSuperAdmin() || esProshop();
+      }
+      match /proshop_categorias/{docId} {
+        allow read, write: if isSuperAdmin() || esProshop();
+      }
+      match /proshop_ofertas/{docId} {
+        allow read, write: if isSuperAdmin() || esProshop();
+      }
+      match /proshop_ventas/{docId} {
+        allow read, write: if isSuperAdmin() || esProshop();
+      }
+      match /proshop_caja/{docId} {
+        allow read, write: if isSuperAdmin() || esProshop();
+      }
+      match /proshop_fichajes/{docId} {
+        allow read, write: if isSuperAdmin() || esProshop();
+      }
+      // Entradas de mercancía (compras a proveedor)
+      match /proshop_entradas/{docId} {
+        allow read, write: if isSuperAdmin() || esProshop();
+      }
+      // Inventarios (recuentos de stock) y su programacion
+      match /proshop_inventarios/{docId} {
+        allow read, write: if isSuperAdmin() || esProshop();
+      }
+      match /proshop_inventario_prog/{docId} {
+        allow read, write: if isSuperAdmin() || esProshop();
+      }
+      // Configuracion del Proshop: contadores de tickets/facturas (los usa
+      // el personal al cobrar) y datos fiscales (solo el superadmin los cambia)
+      match /proshop_clientes/{docId} {
+        allow read, create, update: if isSuperAdmin() || esProshop();
+        allow delete: if isSuperAdmin();
+      }
+      match /proshop_config/{docId} {
+        allow read: if isSuperAdmin() || esProshop();
+        allow write: if isSuperAdmin() || (esProshop() && docId.matches('contador-.*'));
+      }
+
+      // — FINANZAS y PERSONAL (datos economicos y salariales): solo superadmin —
+      match /finanzas_transacciones/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+      match /finanzas_presupuestos/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+      match /finanzas_metas/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+      match /finanzas_tareas/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+      match /finanzas_config/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+      match /finanzas_facturas/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+      // Historico de ventas del club (Ventas Golf Ciudad Real): un documento
+      // por mes con todas las lineas. Solo superadmin.
+      match /ventas_gcr/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+      // Ventas de JMCF (actividad propia: Pro Shop y clases de Academia). Solo superadmin.
+      match /ventas_jmcf/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+      match /personal_empleados/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+      match /personal_convenios/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+      match /personal_config/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+
+      // — DOCUMENTOS PRIVADOS DE EMPLEADOS (nominas, certificados de retenciones,
+      //   contratos...). SOLO el superadmin crea, modifica, borra o lee
+      //   cualquiera. Cada empleado solo LEE los suyos (uid propio) y unicamente
+      //   puede marcar que ya los ha visto. Ningun otro rol tiene acceso.
+      match /documentos_empleado/{docId} {
+        allow read: if isSuperAdmin()
+          || (miClubId() && resource.data.uid == request.auth.uid);
+        allow create, delete: if isSuperAdmin();
+        allow update: if isSuperAdmin()
+          || (miClubId() && resource.data.uid == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['visto', 'vistoEn']));
+      }
+      match /documentos_archivo/{docId} {
+        allow read: if isSuperAdmin()
+          || (miClubId() && resource.data.uid == request.auth.uid);
+        allow create, update, delete: if isSuperAdmin();
+      }
+
+      // — Necesidades (compartida entre Recepcion, Mantenimiento y Master) —
+      // cualquiera del club puede crear una necesidad o marcarla como
+      // cubierta (false -> true). Solo el superadmin puede "destachar"
+      // una ya cubierta (true -> false) o borrarla.
+      match /necesidades/{docId} {
+        allow read, create: if miClubId();
+        allow update: if miClubId() && (
+          isSuperAdmin() ||
+          (resource.data.completada != true && request.resource.data.completada == true)
+        );
+        allow delete: if isSuperAdmin();
+      }
+
+      // Agenda personal del superadmin (compartida entre todas las apps).
+      match /agenda_personal/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+
+      // Lista de tareas personal del superadmin (compartida entre todas las apps).
+      match /tareas_personales/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+
+      // Diario personal y laboral del superadmin (compartido entre todas las apps).
+      match /diario_personal/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+
+      // Cualquier otra coleccion del club: DENEGADA (no hay regla general).
     }
   }
 }
