@@ -1,0 +1,43 @@
+rules_version = '2';
+// Copia de las reglas de STORAGE PUBLICADAS en la consola de Firebase
+// (proyecto golf-ciudad-real-50819), compartidas por todas las apps de Golf B.
+// Se publican A MANO en la consola: este archivo solo sirve de referencia.
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Proshop · Facturas y albaranes de las entradas de mercancía.
+    match /clubes/{clubId}/proshop_entradas/{entradaId}/{fileName} {
+      function delClub() {
+        return request.auth != null && (
+          request.auth.token.clubId == clubId ||
+          firestore.get(/databases/(default)/documents/Usuarios/$(request.auth.uid)).data.role == 'superadmin');
+      }
+      allow read: if delClub();
+      allow create: if delClub()
+        && request.resource.size < 20 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf');
+      allow delete: if request.auth != null
+        && firestore.get(/databases/(default)/documents/Usuarios/$(request.auth.uid)).data.role == 'superadmin';
+    }
+    match /clubes/{clubId}/finanzas/tickets/{uid}/{fileName} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+    match /facturacion/{uid}/{allPaths=**} {
+      allow read, write, delete: if request.auth != null && request.auth.uid == uid;
+    }
+    // Videos del Analizador de video de Academia (subida desde
+    // VideoUploader / subirVideoAStorage en App.jsx). No hay carpeta
+    // por club ni por usuario en la ruta actual (videos/{timestamp}_{random}.ext),
+    // asi que cualquier sesion iniciada del club puede subir y ver.
+    match /videos/{fileName} {
+      allow read, write, delete: if request.auth != null;
+    }
+    // Fotos de la tienda online shopgolf.eu (se suben desde la ficha de producto del Proshop).
+    // Lectura publica para que la web las muestre; solo sube quien tiene sesion, solo imagenes de menos de 5 MB.
+    match /tienda/productos/{productoId}/{fileName} {
+      allow read: if true;
+      allow write: if request.auth != null
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+  }
+}
