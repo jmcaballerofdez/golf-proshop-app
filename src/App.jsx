@@ -3590,18 +3590,34 @@ function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
   );
 }
 
+const PERIODOS_HISTORIAL = [...PERIODOS, ["todo", "Todas"]];
+// Suma (o resta) días a una fecha AAAA-MM-DD.
+function moverDia(id, n) { const [y, m, d] = id.split("-").map(Number); return fechaId(new Date(y, m - 1, d + n)); }
+
 function HistorialVentas({ ventas, userRole, clientes, empleados }) {
   const [filtroCliente, setFiltroCliente] = useState("");
   const [conCliente, setConCliente] = useState("todas");
+  // Periodo: por defecto, las ventas de hoy.
+  const [periodo, setPeriodo] = useState("hoy");
+  const [desdeTxt, setDesdeTxt] = useState(fechaId());
+  const [hastaTxt, setHastaTxt] = useState(fechaId());
+  const rango = useMemo(() => (periodo === "todo" ? null : rangoPeriodo(periodo, new Date(), desdeTxt, hastaTxt)), [periodo, desdeTxt, hastaTxt]);
+  const unDia = rango && diaId(rango.desde) === diaId(rango.hasta);
+  const textoRango = !rango ? "todas las ventas" : unDia ? rango.desde.toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : `del ${rango.desde.toLocaleDateString("es-ES")} al ${rango.hasta.toLocaleDateString("es-ES")}`;
+  // Ir al día anterior / siguiente del que se está viendo.
+  const saltarDia = (n) => { const base = rango ? diaId(n < 0 ? rango.desde : rango.hasta) : fechaId(); const nuevo = moverDia(base, n); setDesdeTxt(nuevo); setHastaTxt(nuevo); setPeriodo(nuevo === fechaId() ? "hoy" : "personalizado"); };
+  const resumen = useMemo(() => (rango ? calcularInforme({ ventas: ventas.datos, desde: rango.desde, hasta: rango.hasta }) : null), [ventas.datos, rango]);
+  const [verProductos, setVerProductos] = useState(true);
   const lista = useMemo(() => {
     const t = normTxt(filtroCliente);
     return ventas.datos.filter((v) => {
+      if (rango) { const f = v.creadoEn?.toDate ? v.creadoEn.toDate() : v.creadoEn ? new Date(v.creadoEn) : null; if (!f || f < rango.desde || f > rango.hasta) return false; }
       if (conCliente === "con" && !v.clienteId) return false;
       if (conCliente === "sin" && v.clienteId) return false;
       if (t && !(normTxt(v.clienteNombre).includes(t) || normTxt(v.numeroSocio).includes(t))) return false;
       return true;
     });
-  }, [ventas.datos, filtroCliente, conCliente]);
+  }, [ventas.datos, filtroCliente, conCliente, rango]);
   const [abiertaId, setAbiertaId] = useState(null);
   const abierta = abiertaId && ventas.datos.find((v) => v.id === abiertaId);
   const setAbierta = (v) => setAbiertaId(v ? v.id : null);
@@ -3615,6 +3631,53 @@ function HistorialVentas({ ventas, userRole, clientes, empleados }) {
         {userRole === "superadmin" && <BotonSecundario onClick={() => setModalFiscal(true)} icon={Settings2}>Datos fiscales</BotonSecundario>}
       </Cabecera>
       <ModalDatosFiscales open={modalFiscal} onClose={() => setModalFiscal(false)} fiscal={fiscal} />
+      <div className="flex flex-wrap gap-2 mb-3">
+        {PERIODOS_HISTORIAL.map(([id, txt]) => <PillFiltro key={id} activo={periodo === id} onClick={() => { if (id === "personalizado" && rango) { setDesdeTxt(diaId(rango.desde)); setHastaTxt(diaId(rango.hasta)); } setPeriodo(id); }}>{txt}</PillFiltro>)}
+      </div>
+      {periodo === "personalizado" && (
+        <div className="flex flex-wrap items-center gap-3 mb-3 text-sm">
+          <label className="flex items-center gap-2">Desde <input type="date" className={cx(inputCls, "w-auto")} value={desdeTxt} onChange={(e) => setDesdeTxt(e.target.value)} /></label>
+          <label className="flex items-center gap-2">Hasta <input type="date" className={cx(inputCls, "w-auto")} value={hastaTxt} onChange={(e) => setHastaTxt(e.target.value)} /></label>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2 mb-4 text-sm">
+        {(!rango || unDia) && <button onClick={() => saltarDia(-1)} className="px-2.5 py-1 rounded-lg border border-[#E5E7EB] bg-white hover:bg-[#F3F4F6]" title="Día anterior">◀</button>}
+        <p className="text-[#4B5563]">Mostrando: <b className="text-[#111827] first-letter:uppercase">{textoRango}</b></p>
+        {unDia && diaId(rango.hasta) < fechaId() && <button onClick={() => saltarDia(1)} className="px-2.5 py-1 rounded-lg border border-[#E5E7EB] bg-white hover:bg-[#F3F4F6]" title="Día siguiente">▶</button>}
+      </div>
+
+      {resumen && (
+        <Tarjeta className="p-5 mb-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-4">
+            <div><p className="text-xs text-[#4B5563]">Vendido (neto)</p><p className="text-xl font-bold" style={{ color: PRIMARY }}>{euros(resumen.resumen.netas)}</p></div>
+            <div><p className="text-xs text-[#4B5563]">Tickets</p><p className="text-xl font-bold text-[#111827]">{resumen.resumen.tickets}</p></div>
+            <div><p className="text-xs text-[#4B5563]">Artículos</p><p className="text-xl font-bold text-[#111827]">{resumen.resumen.unidades}</p></div>
+            <div><p className="text-xs text-[#4B5563]">Devoluciones</p><p className="text-xl font-bold" style={{ color: resumen.resumen.devoluciones ? DESTRUCTIVE : "#111827" }}>{euros(resumen.resumen.devoluciones)}</p></div>
+          </div>
+          {resumen.cobros.length > 0 && (
+            <div className="flex flex-wrap gap-2 mb-4">
+              {resumen.cobros.map((c) => <Badge key={c.metodo}>{nombreMetodo(c.metodo)}: {euros(c.importe)}</Badge>)}
+            </div>
+          )}
+          {resumen.porProducto.length > 0 && (
+            <div>
+              <button className="text-sm font-medium text-[#2563EB] mb-2" onClick={() => setVerProductos(!verProductos)}>{verProductos ? "▾" : "▸"} Lo que se ha vendido ({resumen.porProducto.length} productos)</button>
+              {verProductos && (
+                <div className="space-y-1 max-h-72 overflow-y-auto">
+                  {resumen.porProducto.map((p) => (
+                    <div key={p.id || p.nombre} className="flex justify-between gap-3 text-sm border-b border-[#F0F1F3] last:border-0 py-1">
+                      <span className="text-[#111827]"><b>{p.unidades}×</b> {p.nombre}</span>
+                      <span className="text-[#4B5563]">{euros(p.importe)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {resumen.resumen.tickets === 0 && resumen.resumen.numDevoluciones === 0 && <p className="text-sm text-[#4B5563]">No hay ventas en estas fechas.</p>}
+        </Tarjeta>
+      )}
+
       <div className="flex flex-wrap items-center gap-3 mb-4">
         <div className="relative flex-1 min-w-[220px]">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
@@ -3625,7 +3688,7 @@ function HistorialVentas({ ventas, userRole, clientes, empleados }) {
           <option value="con">Solo con cliente</option>
           <option value="sin">Solo sin cliente</option>
         </select>
-        {(filtroCliente || conCliente !== "todas") && <p className="text-sm text-[#4B5563]">{lista.length} ventas · {euros(lista.reduce((s, v) => s + (Number(v.total) || 0), 0))}</p>}
+        {(filtroCliente || conCliente !== "todas" || rango) && <p className="text-sm text-[#4B5563]">{lista.length} tickets · {euros(lista.reduce((s, v) => s + (Number(v.total) || 0), 0))}</p>}
       </div>
       <Tarjeta className="overflow-x-auto">
         <table className="w-full text-sm">
@@ -3662,7 +3725,7 @@ function HistorialVentas({ ventas, userRole, clientes, empleados }) {
                 <td className="px-5 py-3 font-semibold" style={{ color: esDevolucion(v) ? DESTRUCTIVE : PRIMARY }}>{euros(v.total)}</td>
               </tr>
             ))}
-            {lista.length === 0 && <tr><td colSpan={8} className="px-5 py-8 text-center text-[#4B5563]">{ventas.datos.length === 0 ? "Sin ventas registradas todavía." : "Ninguna venta coincide con el filtro."}</td></tr>}
+            {lista.length === 0 && <tr><td colSpan={8} className="px-5 py-8 text-center text-[#4B5563]">{ventas.datos.length === 0 ? "Sin ventas registradas todavía." : rango && !filtroCliente && conCliente === "todas" ? "No hay ventas en estas fechas." : "Ninguna venta coincide con el filtro."}</td></tr>}
           </tbody>
         </table>
       </Tarjeta>
