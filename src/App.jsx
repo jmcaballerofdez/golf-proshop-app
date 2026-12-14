@@ -14,7 +14,7 @@ import {
 import { TIPOS_DESCUENTO, ALCANCES, alcanceDe, productosDe, estadoCampana, aplicaAProducto, aplicarDescuento, pvpConIVA, precioVigente, validarCampana, textoDescuento } from "./campanas.js";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { PERIODOS, rangoPeriodo, calcularInforme, resumenVentas, aCSV, diaId, cuentaComoVenta } from "./informes.js";
-import { getStorage, ref as refStorage, uploadBytes, getDownloadURL } from "firebase/storage";
+import { getStorage, ref as refStorage, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
 import { BookOpen, ScanBarcode, Undo2, FileSpreadsheet,
   Calendar, LayoutDashboard, Clock, Package, ShoppingCart, Tag, Users,
   Plus, Pencil, Trash2, X, Menu, LogIn, LogOut, KeyRound,
@@ -22,7 +22,7 @@ import { BookOpen, ScanBarcode, Undo2, FileSpreadsheet,
   GraduationCap, Wrench, Wallet, Home, Banknote, Lock, Unlock,
   Mail, UserPlus, Shield, Loader2, Settings2, AlertOctagon, ClipboardCheck,
   Globe, ImagePlus, Star, ZoomIn, Contact, Upload, Download, Search, RotateCcw, Printer, MessageCircle, Gift,
-  BarChart3, Truck, PackagePlus, ArrowLeftRight, Building2, Copy, TrendingUp, TrendingDown, SlidersHorizontal,
+  BarChart3, Truck, PackagePlus, ArrowLeftRight, Building2, Copy, FileText, Paperclip, TrendingUp, TrendingDown, SlidersHorizontal,
 } from "lucide-react";
 
 // ─── Firebase Config ───────────────────────────────────────────────
@@ -6739,6 +6739,88 @@ function Proveedores({ proveedores, productos, entradas, userRole }) {
   );
 }
 
+// ─── Documentos de una entrada (facturas y albaranes) ────────────────
+// Se guardan en Storage: clubes/{club}/proshop_entradas/{entradaId}/…
+// y en la entrada, el campo documentos: [{ tipo, nombre, url, path, tamano, subidoEn, por }].
+const TIPOS_DOC_ENTRADA = [["albaran", "Albarán"], ["factura", "Factura"], ["otro", "Otro"]];
+const nombreTipoDoc = (t) => (TIPOS_DOC_ENTRADA.find(([id]) => id === t) || [, "Documento"])[1];
+async function subirDocumentoEntrada(entradaId, archivo, tipo) {
+  if (archivo.size > 20 * 1024 * 1024) throw new Error(`«${archivo.name}» ocupa más de 20 MB.`);
+  const esImagen = (archivo.type || "").startsWith("image/");
+  const blob = esImagen ? await comprimirFoto(archivo, 2200) : archivo;
+  const limpio = (archivo.name || "documento").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\w.-]+/g, "_").slice(-80);
+  const nombreFinal = esImagen ? limpio.replace(/\.[^.]+$/, "") + ".jpg" : limpio;
+  const path = `clubes/${CLUB_ID}/proshop_entradas/${entradaId}/${Date.now()}-${nombreFinal}`;
+  const r = refStorage(storage, path);
+  await uploadBytes(r, blob, { contentType: esImagen ? "image/jpeg" : archivo.type || "application/octet-stream" });
+  const doc_ = { tipo, nombre: archivo.name || nombreFinal, url: await getDownloadURL(r), path, tamano: blob.size || 0, subidoEn: new Date().toISOString(), por: quienSoy() };
+  await actualizarDoc(COL_ENTRADAS, entradaId, { documentos: arrayUnion(doc_) });
+  return doc_;
+}
+const errorSubida = (e) => String(e?.code || e?.message || "").includes("unauthorized") || String(e?.code || "").includes("permission")
+  ? "No se pudo subir: falta el permiso en las reglas de Storage de Firebase. Avisa a José."
+  : "No se pudo subir el documento. " + (e?.message || e);
+
+// Selector de archivos (PDF o foto) con el tipo de documento.
+function ElegirDocumentos({ onElegir, disabled }) {
+  const [tipo, setTipo] = useState("albaran");
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <select className={cx(inputCls, "w-auto py-2")} value={tipo} onChange={(e) => setTipo(e.target.value)}>
+        {TIPOS_DOC_ENTRADA.map(([id, n]) => <option key={id} value={id}>{n}</option>)}
+      </select>
+      <label className={cx("inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#B8C7D8] text-sm text-[#2563EB] bg-white", disabled ? "opacity-60" : "cursor-pointer hover:bg-[#F3F4F6]")}>
+        <Upload size={15} /> Subir PDF o foto
+        <input type="file" accept="application/pdf,image/*" multiple className="hidden" disabled={disabled}
+          onChange={(e) => { const fs = [...(e.target.files || [])]; e.target.value = ""; if (fs.length) onElegir(fs, tipo); }} />
+      </label>
+    </div>
+  );
+}
+function ListaDocumentos({ docs, onQuitar }) {
+  if (!docs.length) return <p className="text-xs text-[#6B7280]">Sin documentos.</p>;
+  return (
+    <div className="space-y-1.5">
+      {docs.map((d, i) => (
+        <div key={d.path || d.nombre + i} className="flex items-center gap-2 text-sm bg-white border border-[#E5E7EB] rounded-lg px-3 py-1.5">
+          <Badge tone={d.tipo === "factura" ? "verde" : d.tipo === "albaran" ? "dorado" : "neutral"}>{nombreTipoDoc(d.tipo)}</Badge>
+          {d.url ? <a href={d.url} target="_blank" rel="noreferrer" className="flex-1 truncate text-[#2563EB] hover:underline">{d.nombre}</a> : <span className="flex-1 truncate">{d.nombre}</span>}
+          {d.subidoEn && <span className="text-xs text-[#6B7280] whitespace-nowrap">{new Date(d.subidoEn).toLocaleDateString("es-ES")}</span>}
+          {onQuitar && <button type="button" title="Quitar" onClick={() => onQuitar(d, i)} className="text-[#6B7280] hover:text-[#C64B3F]"><X size={15} /></button>}
+        </div>
+      ))}
+    </div>
+  );
+}
+// En el detalle de una entrada ya guardada: ver, añadir y (superadmin) quitar documentos.
+function DocumentosEntrada({ entrada, esSuper }) {
+  const [subiendo, setSubiendo] = useState(false);
+  const docs = entrada.documentos || [];
+  async function subir(archivos, tipo) {
+    setSubiendo(true);
+    try { for (const a of archivos) await subirDocumentoEntrada(entrada.id, a, tipo); }
+    catch (e) { alert(errorSubida(e)); }
+    setSubiendo(false);
+  }
+  async function quitar(d) {
+    if (!confirm(`¿Quitar «${d.nombre}» de esta entrada?`)) return;
+    try {
+      await actualizarDoc(COL_ENTRADAS, entrada.id, { documentos: docs.filter((x) => x !== d) });
+      if (d.path) await deleteObject(refStorage(storage, d.path)).catch((e) => console.warn("archivo no borrado:", e));
+    } catch (e) { alert("No se pudo quitar: " + (e?.message || e)); }
+  }
+  return (
+    <div className="mb-4 rounded-2xl border border-[#E5E7EB] bg-[#F6F6F7] p-4">
+      <p className="font-semibold text-[#111827] mb-2 flex items-center gap-2"><FileText size={16} /> Facturas y albaranes</p>
+      <div className="mb-3"><ListaDocumentos docs={docs} onQuitar={esSuper ? quitar : null} /></div>
+      <div className="flex items-center gap-3 flex-wrap">
+        <ElegirDocumentos onElegir={subir} disabled={subiendo} />
+        {subiendo && <span className="text-sm text-[#4B5563] inline-flex items-center gap-1.5"><Loader2 size={15} className="animate-spin" /> Subiendo…</span>}
+      </div>
+    </div>
+  );
+}
+
 function ModalEntrada({ open, onClose, productos, empleados }) {
   const [fecha, setFecha] = useState(fechaId());
   const [proveedor, setProveedor] = useState("");
@@ -6750,8 +6832,10 @@ function ModalEntrada({ open, onClose, productos, empleados }) {
   const [actualizarCoste, setActualizarCoste] = useState(true);
   const [aviso, setAviso] = useState("");
   const [guardando, setGuardando] = useState(false);
+  const [pendientes, setPendientes] = useState([]); // [{ archivo, tipo }] se suben al guardar
   useEffect(() => {
     if (!open) return;
+    setPendientes([]);
     setFecha(fechaId()); setProveedor(""); setAlbaran(""); setNotas(""); setLineas([]); setBusca(""); setAviso(""); setGuardando(false); setActualizarCoste(true);
     setEmpleadoId(empleados?.datos?.[0]?.id || "");
   }, [open]);
@@ -6791,6 +6875,10 @@ function ModalEntrada({ open, onClose, productos, empleados }) {
         await actualizarDoc("proshop_productos", l.productoId, { stockActual: increment(l.cantidad), ...(actualizarCoste && l.coste > 0 ? { precioCoste: l.coste } : {}) });
         await crearDoc("proshop_movimientosStock", { productoId: l.productoId, tipo: "entrada", cantidad: l.cantidad, costeUnitario: l.coste, motivo: `Entrada ${proveedor.trim()}${albaran.trim() ? " · albarán " + albaran.trim() : ""}`, entradaId: ref.id, empleadoId: empleadoId || "" });
       }
+      // La entrada ya está guardada; si falla algún documento se avisa y se puede subir luego desde la entrada.
+      const fallos = [];
+      for (const d of pendientes) { try { await subirDocumentoEntrada(ref.id, d.archivo, d.tipo); } catch (e) { fallos.push(errorSubida(e)); } }
+      if (fallos.length) alert(`La entrada se ha guardado y el stock está sumado, pero ${fallos.length} documento(s) no se pudieron subir:\n${fallos[0]}\n\nPuedes subirlos después abriendo la entrada.`);
       onClose();
     } catch (e) { alert("No se pudo guardar la entrada: " + (e?.message || e)); setGuardando(false); }
   }
@@ -6857,6 +6945,12 @@ function ModalEntrada({ open, onClose, productos, empleados }) {
         )}
         <Field label="Notas (opcional)"><input className={inputCls} value={notas} onChange={(e) => setNotas(e.target.value)} placeholder="Ej.: falta 1 caja, viene el resto la semana que viene" /></Field>
       </div>
+      <div className="mb-4 rounded-2xl border border-[#E5E7EB] bg-[#F6F6F7] p-4">
+        <p className="font-semibold text-[#111827] mb-2 flex items-center gap-2"><FileText size={16} /> Facturas y albaranes</p>
+        <div className="mb-3"><ListaDocumentos docs={pendientes.map((d) => ({ tipo: d.tipo, nombre: d.archivo.name }))} onQuitar={(_, i) => setPendientes((l) => l.filter((__, j) => j !== i))} /></div>
+        <ElegirDocumentos onElegir={(fs, tipo) => setPendientes((l) => [...l, ...fs.map((archivo) => ({ archivo, tipo }))])} disabled={guardando} />
+        <p className="text-xs text-[#4B5563] mt-2">Desde el móvil puedes hacer la foto del albarán directamente. Se suben al guardar la entrada.</p>
+      </div>
       <div className="flex items-center justify-between bg-[#F0F1F3] rounded-xl px-4 py-3 mb-5 text-sm">
         <span className="text-[#4B5563]">{unidades} unidades</span>
         <span className="font-semibold text-[#111827]">Total coste (sin IVA): {euros(totalCoste)}</span>
@@ -6868,7 +6962,9 @@ function ModalEntrada({ open, onClose, productos, empleados }) {
 
 function EntradasMercancia({ entradas, productos, empleados, esSuper }) {
   const [modal, setModal] = useState(false);
-  const [abierta, setAbierta] = useState(null);
+  const [abiertaId, setAbiertaId] = useState(null);
+  const abierta = abiertaId && entradas.datos.find((e) => e.id === abiertaId);
+  const setAbierta = (e) => setAbiertaId(e ? e.id : null);
   const [filtro, setFiltro] = useState("");
   const t = normTxt(filtro);
   const lista = entradas.datos.filter((e) => !t || normTxt(e.proveedor).includes(t) || normTxt(e.albaran).includes(t) || (e.lineas || []).some((l) => normTxt(l.nombre).includes(t)));
@@ -6900,7 +6996,7 @@ function EntradasMercancia({ entradas, productos, empleados, esSuper }) {
         <table className="w-full text-sm">
           <thead className="text-xs text-[#4B5563] border-b border-[#E5E7EB]"><tr>
             <th className="text-left px-4 py-3">Fecha</th><th className="text-left px-4 py-3">Proveedor</th><th className="text-left px-4 py-3">Albarán</th>
-            <th className="text-right px-4 py-3">Uds.</th><th className="text-right px-4 py-3">Coste</th><th className="text-left px-4 py-3">Recibió</th>
+            <th className="text-right px-4 py-3">Uds.</th><th className="text-right px-4 py-3">Coste</th><th className="text-left px-4 py-3">Recibió</th><th className="text-left px-4 py-3">Docs.</th>
           </tr></thead>
           <tbody>
             {lista.map((e) => (
@@ -6911,9 +7007,10 @@ function EntradasMercancia({ entradas, productos, empleados, esSuper }) {
                 <td className="px-4 py-3 text-right">{e.unidades}</td>
                 <td className="px-4 py-3 text-right">{euros(e.totalCoste)}</td>
                 <td className="px-4 py-3 text-[#4B5563]">{e.empleadoNombre}</td>
+                <td className="px-4 py-3 text-[#4B5563] whitespace-nowrap">{(e.documentos || []).length ? <span className="inline-flex items-center gap-1" title={(e.documentos || []).map((d) => nombreTipoDoc(d.tipo) + ": " + d.nombre).join("\n")}><Paperclip size={13} /> {(e.documentos || []).length}</span> : <span className="text-[#C64B3F] text-xs">Falta</span>}</td>
               </tr>
             ))}
-            {lista.length === 0 && <tr><td colSpan={6} className="px-4 py-10 text-center text-[#4B5563]">{entradas.cargando ? "Cargando…" : "Todavía no hay entradas. Cuando llegue un pedido, pulsa «Nueva entrada»."}</td></tr>}
+            {lista.length === 0 && <tr><td colSpan={7} className="px-4 py-10 text-center text-[#4B5563]">{entradas.cargando ? "Cargando…" : "Todavía no hay entradas. Cuando llegue un pedido, pulsa «Nueva entrada»."}</td></tr>}
           </tbody>
         </table>
       </Tarjeta>
@@ -6930,6 +7027,7 @@ function EntradasMercancia({ entradas, productos, empleados, esSuper }) {
             ))}</tbody>
           </table>
           <p className="text-right font-semibold text-[#111827] mb-4">Total (sin IVA): {euros(abierta.totalCoste)}</p>
+          <DocumentosEntrada entrada={abierta} esSuper={esSuper} />
           {esSuper && !abierta.anulada && <BotonSecundario icon={RotateCcw} onClick={() => anular(abierta)}>Anular entrada (resta el stock)</BotonSecundario>}
         </div>}
       </Modal>
