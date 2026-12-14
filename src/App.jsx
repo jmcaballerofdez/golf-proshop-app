@@ -6466,7 +6466,11 @@ function ModalProveedor({ open, onClose, proveedor, nombreInicial = "", proveedo
           for (const p of antiguos) await actualizarDoc("proshop_productos", p.id, { proveedor: nombre });
       } else await crearDoc(COL_PROVEEDORES, data);
       if (proveedor) { setEditando(false); setGuardando(false); } else onClose();
-    } catch (e) { alert("No se pudo guardar el proveedor. Revisa la conexión.\n" + (e?.message || e)); setGuardando(false); }
+    } catch (e) {
+      const sinPermiso = String(e?.code || e?.message || "").includes("permission");
+      alert(sinPermiso ? "No se pudo guardar el proveedor: falta el permiso en las reglas de Firebase (proshop_proveedores). Avisa a José." : "No se pudo guardar el proveedor. Revisa la conexión.\n" + (e?.message || e));
+      setGuardando(false);
+    }
   }
   async function borrar() {
     if (!confirm(`¿Eliminar la ficha de «${proveedor.nombre}»?\n\nSus productos y entradas no se tocan.`)) return;

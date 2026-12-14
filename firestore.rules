@@ -96,6 +96,20 @@ service cloud.firestore {
         get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.role == 'superadmin'
       );
     }
+    // Proshop · Proveedores y movimientos de stock (añadidas en diciembre de 2026).
+    // Explícitas por el mismo motivo que los bonos regalo.
+    match /clubes/{clubId}/proshop_proveedores/{provId} {
+      allow read, write: if request.auth != null && (
+        request.auth.token.clubId == clubId ||
+        get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.role == 'superadmin'
+      );
+    }
+    match /clubes/{clubId}/proshop_movimientosStock/{movId} {
+      allow read, write: if request.auth != null && (
+        request.auth.token.clubId == clubId ||
+        get(/databases/$(database)/documents/Usuarios/$(request.auth.uid)).data.role == 'superadmin'
+      );
+    }
     match /clubes/{clubId} {
       allow read: if isSuperAdmin() || (request.auth != null && request.auth.token.clubId == clubId);
       allow write: if isSuperAdmin();
