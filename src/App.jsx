@@ -5,7 +5,7 @@ import { initializeApp, deleteApp } from "firebase/app";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
 import {
   getFirestore, collection, doc, setDoc, getDoc, addDoc, deleteDoc, updateDoc,
-  onSnapshot, serverTimestamp, query, orderBy, Timestamp, runTransaction, increment, writeBatch, arrayUnion,
+  onSnapshot, serverTimestamp, query, orderBy, where, Timestamp, runTransaction, increment, writeBatch, arrayUnion,
 } from "firebase/firestore";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
@@ -22,7 +22,7 @@ import { BookOpen, ScanBarcode, Undo2, FileSpreadsheet,
   GraduationCap, Wrench, Wallet, Home, Banknote, Lock, Unlock,
   Mail, UserPlus, Shield, Loader2, Settings2, AlertOctagon, ClipboardCheck,
   Globe, ImagePlus, Star, ZoomIn, Contact, Upload, Download, Search, RotateCcw, Printer, MessageCircle, Gift,
-  BarChart3, Truck, PackagePlus, TrendingUp, TrendingDown, SlidersHorizontal,
+  BarChart3, Truck, PackagePlus, ArrowLeftRight, TrendingUp, TrendingDown, SlidersHorizontal,
 } from "lucide-react";
 
 // ─── Firebase Config ───────────────────────────────────────────────
@@ -650,6 +650,7 @@ const NAV_GROUPS = [
     { id: "ofertas", label: "Ofertas", Icon: Tag },
     { id: "entradas", label: "Entradas de mercancía", Icon: Truck },
     { id: "inventario", label: "Inventario", Icon: ClipboardCheck },
+    { id: "movimientos", label: "Movimientos de stock", Icon: ArrowLeftRight },
   ]},
   { label: "Control", items: [
     { id: "informes", label: "Informes", Icon: BarChart3, soloSuper: true },
@@ -1735,8 +1736,16 @@ function ModalProducto({ open, onClose, producto, categorias, productos = [], on
       const web = { ...WEB_VACIO, ...(form.web || {}), precioAnterior: pa && pa > 0 ? pa : null };
       const data = { ...form, color: (form.color || "").trim(), talla: (form.talla || "").trim(), codigoBarras: normCodigo(form.codigoBarras), web, nombre: form.nombre.trim(), precioVentaSinIVA: r4(numTxt(form.precioVentaSinIVA)), porcentajeIVA: numTxt(form.porcentajeIVA) || 0, precioCoste: numTxt(form.precioCoste) || 0, stockActual: Number(form.stockActual) || 0, stockMinimo: Number(form.stockMinimo) || 0, activo: form.activo !== false };
       delete data.id; delete data.creadoEn;
-      if (producto) await actualizarDoc("proshop_productos", producto.id, { ...data, actualizadoEn: serverTimestamp() });
-      else await setDoc(docClub("proshop_productos", productoId), { ...data, creadoEn: serverTimestamp() });
+      if (producto) {
+        // El stock no se pisa: si se ha cambiado aquí, se suma/resta la diferencia y queda en movimientos de stock.
+        const dif = data.stockActual - (Number(producto.stockActual) || 0);
+        const { stockActual, ...resto } = data;
+        await actualizarDoc("proshop_productos", producto.id, { ...resto, actualizadoEn: serverTimestamp() });
+        if (dif) await moverStock({ ...producto, nombre: data.nombre }, dif, { motivo: "Corrección de stock", nota: "Cambiado en la ficha del producto" });
+      } else {
+        await setDoc(docClub("proshop_productos", productoId), { ...data, creadoEn: serverTimestamp() });
+        if (data.stockActual) await crearDoc(COL_MOVS, { productoId, productoNombre: data.nombre, tipo: "alta", cantidad: data.stockActual, motivo: "Stock inicial al crear el producto", stockAntes: 0, stockDespues: data.stockActual, por: quienSoy() });
+      }
       onGuardado?.({ id: productoId, ...data });
       onClose();
     } catch (e) { alert("No se pudo guardar el producto. Revisa la conexión.\n" + (e?.message || e)); }
@@ -1822,7 +1831,10 @@ function ModalEdicionRapida({ producto, onClose, categorias, productos = [], onF
     if (r2(pvp) !== r2(pvpConIVA(producto))) data.precioVentaSinIVA = r4(pvp / (1 + (Number(producto.porcentajeIVA) || 0) / 100));
     setGuardando(true);
     try {
-      await actualizarDoc("proshop_productos", producto.id, { ...data, actualizadoEn: serverTimestamp() });
+      const dif = data.stockActual - (Number(producto.stockActual) || 0);
+      const { stockActual, ...resto } = data;
+      await actualizarDoc("proshop_productos", producto.id, { ...resto, actualizadoEn: serverTimestamp() });
+      if (dif) await moverStock({ ...producto, nombre: data.nombre }, dif, { motivo: "Corrección de stock", nota: "Cambiado en la corrección rápida" });
       onGuardado?.({ ...producto, ...data });
       onClose();
     } catch (e) { alert("No se pudo guardar. Revisa la conexión.\n" + (e?.message || e)); setGuardando(false); }
@@ -1855,7 +1867,182 @@ function LapizNombre({ onClick }) {
   return <button type="button" title="Corregir nombre, código, precio…" onClick={(e) => { e.stopPropagation(); onClick(); }} className="inline-flex flex-shrink-0 align-middle ml-1.5 -mt-0.5 p-1 rounded-md text-[#6B7280] hover:text-[#2563EB] hover:bg-[#2563EB]/10"><Pencil size={13} /></button>;
 }
 
+// ════════════════════════════════════════════════════════════════════
+// MOVIMIENTOS DE STOCK — colección clubes/{club}/proshop_movimientosStock
+// Cada cambio de stock deja una línea: ventas, devoluciones, entradas,
+// inventarios y ajustes manuales (con motivo y quién lo hizo).
+// ════════════════════════════════════════════════════════════════════
+const COL_MOVS = "proshop_movimientosStock";
+const MOTIVOS_AJUSTE = ["Rotura o defecto", "Pérdida o robo", "Regalo o promoción", "Consumo interno", "Corrección de stock", "Devolución a proveedor", "Otro"];
+const TIPOS_MOV = {
+  venta: ["Venta", "neutral"], devolucion: ["Devolución", "verde"], entrada: ["Entrada", "verde"], entrada_anulada: ["Entrada anulada", "rojo"],
+  ajuste: ["Ajuste manual", "ambar"], inventario: ["Inventario", "dorado"], alta: ["Stock inicial", "neutral"],
+};
+const quienSoy = () => auth.currentUser?.email || "";
+
+// Cambia el stock sumando/restando y deja el movimiento en el histórico.
+async function moverStock(producto, cantidad, { tipo = "ajuste", motivo = "", nota = "", ...extra } = {}) {
+  const q = Number(cantidad) || 0;
+  if (!q) return;
+  const antes = Number(producto.stockActual) || 0;
+  await actualizarDoc("proshop_productos", producto.id, { stockActual: increment(q), actualizadoEn: serverTimestamp() });
+  await crearDoc(COL_MOVS, { productoId: producto.id, productoNombre: producto.nombre || "", tipo, cantidad: q, motivo, nota, stockAntes: antes, stockDespues: antes + q, por: quienSoy(), ...extra });
+}
+
+function ModalAjusteStock({ producto, onClose }) {
+  const [modo, setModo] = useState("restar"); // sumar | restar | fijar
+  const [cantidad, setCantidad] = useState("");
+  const [motivo, setMotivo] = useState(MOTIVOS_AJUSTE[0]);
+  const [nota, setNota] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => { setModo("restar"); setCantidad(""); setMotivo(MOTIVOS_AJUSTE[0]); setNota(""); setGuardando(false); }, [producto?.id]);
+  const movs = useMovimientos(producto?.id);
+  if (!producto) return null;
+  const actual = Number(producto.stockActual) || 0;
+  const n = Math.trunc(Number(String(cantidad).replace(",", ".")));
+  const valido = cantidad !== "" && isFinite(n) && (modo === "fijar" ? true : n > 0);
+  const diff = !valido ? 0 : modo === "sumar" ? n : modo === "restar" ? -n : n - actual;
+  async function guardar() {
+    if (!valido) { alert("Indica la cantidad (número entero)."); return; }
+    if (!diff) { alert("El stock ya es " + actual + ". No hay nada que ajustar."); return; }
+    if (motivo === "Otro" && !nota.trim()) { alert("Escribe el motivo en la nota."); return; }
+    setGuardando(true);
+    try { await moverStock(producto, diff, { motivo, nota: nota.trim() }); onClose(); }
+    catch (e) { alert("No se pudo ajustar el stock. Revisa la conexión.\n" + (e?.message || e)); setGuardando(false); }
+  }
+  const enter = (e) => { if (e.key === "Enter") { e.preventDefault(); guardar(); } };
+  return (
+    <Modal open onClose={onClose} title={"Ajustar stock · " + producto.nombre}>
+      <p className="text-sm text-[#4B5563] mb-3">Stock actual: <b className="text-[#111827] text-base">{actual} {producto.unidad || "ud"}</b></p>
+      <div className="flex gap-2 mb-3">
+        {[["restar", "Quitar", Minus], ["sumar", "Añadir", Plus], ["fijar", "Poner en…", Pencil]].map(([id, txt, Ico]) => (
+          <button key={id} type="button" onClick={() => setModo(id)} className={cx("flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium border", modo === id ? "border-[#2563EB] bg-[#EFF3FE] text-[#2563EB]" : "border-[#E5E7EB] text-[#4B5563] bg-white")}><Ico size={14} />{txt}</button>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label={modo === "fijar" ? "Stock que hay de verdad" : "Unidades"}><input autoFocus type="number" step="1" min={modo === "fijar" ? undefined : 1} className={inputCls} value={cantidad} onChange={(e) => setCantidad(e.target.value)} onKeyDown={enter} /></Field>
+        <Field label="Motivo"><select className={inputCls} value={motivo} onChange={(e) => setMotivo(e.target.value)}>{MOTIVOS_AJUSTE.map((m) => <option key={m}>{m}</option>)}</select></Field>
+      </div>
+      <Field label={motivo === "Otro" ? "Nota (obligatoria)" : "Nota (opcional)"}><input className={inputCls} placeholder="Ej.: caja golpeada, regalo torneo…" value={nota} onChange={(e) => setNota(e.target.value)} onKeyDown={enter} /></Field>
+      {valido && diff !== 0 && <p className="text-sm mb-3">Quedará en <b>{actual + diff}</b> ({diff > 0 ? "+" : ""}{diff}).</p>}
+      <BotonPrimario onClick={guardar} disabled={guardando}>{guardando ? "Guardando…" : "Ajustar stock"}</BotonPrimario>
+      <p className="text-[13px] font-medium text-[#111827] mt-5 mb-2">Últimos movimientos de este producto</p>
+      <div className="space-y-1 max-h-56 overflow-y-auto text-sm">
+        {movs.slice(0, 30).map((m) => <FilaMovimiento key={m.id} m={m} />)}
+        {movs.length === 0 && <p className="text-xs text-[#6B7280]">Sin movimientos registrados.</p>}
+      </div>
+    </Modal>
+  );
+}
+function FilaMovimiento({ m }) {
+  const [txt] = TIPOS_MOV[m.tipo] || [m.tipo || "—"];
+  const q = Number(m.cantidad) || 0;
+  return (
+    <div className="flex justify-between gap-2 border-b border-[#F0F1F3] last:border-0 py-1">
+      <span className="text-[#4B5563]">{fechaCorta(m.creadoEn)} {horaCorta(m.creadoEn)} · {txt}{m.motivo ? " · " + m.motivo : ""}{m.nota ? " · " + m.nota : ""}</span>
+      <span className="font-semibold whitespace-nowrap" style={{ color: q < 0 ? DESTRUCTIVE : "#2E7D4F" }}>{q > 0 ? "+" : ""}{q}</span>
+    </div>
+  );
+}
+// Movimientos de un producto (más recientes primero).
+function useMovimientos(productoId) {
+  const [datos, setDatos] = useState([]);
+  useEffect(() => {
+    if (!productoId) { setDatos([]); return; }
+    const q = query(coleccionClub(COL_MOVS), where("productoId", "==", productoId));
+    return onSnapshot(q, (snap) => {
+      const ms = (x) => (x.creadoEn?.toMillis ? x.creadoEn.toMillis() : Date.now());
+      setDatos(snap.docs.map((d) => ({ ...d.data(), id: d.id })).sort((a, b) => ms(b) - ms(a)));
+    }, (e) => console.warn("movimientos:", e));
+  }, [productoId]);
+  return datos;
+}
+
+function MovimientosStock({ productos, empleados }) {
+  const movs = useColeccion(COL_MOVS, "creadoEn", "desc");
+  const [periodo, setPeriodo] = useState("mes");
+  const [desdeTxt, setDesdeTxt] = useState(fechaId());
+  const [hastaTxt, setHastaTxt] = useState(fechaId());
+  const [tipo, setTipo] = useState("");
+  const [busca, setBusca] = useState("");
+  const [ajustando, setAjustando] = useState(null);
+  const rango = useMemo(() => (periodo === "todo" ? null : rangoPeriodo(periodo, new Date(), desdeTxt, hastaTxt)), [periodo, desdeTxt, hastaTxt]);
+  const prodPorId = useMemo(() => Object.fromEntries(productos.datos.map((p) => [p.id, p])), [productos.datos]);
+  const empPorId = useMemo(() => Object.fromEntries(empleados.datos.map((e) => [e.id, e.nombre])), [empleados.datos]);
+  const palabras = normTxt(busca).split(/\s+/).filter(Boolean), cod = normCodigo(busca);
+  const filas = movs.datos.filter((m) => {
+    if (rango) { const f = m.creadoEn?.toDate ? m.creadoEn.toDate() : null; if (f && (f < rango.desde || f > rango.hasta)) return false; }
+    if (tipo && m.tipo !== tipo) return false;
+    if (palabras.length || cod) {
+      const p = prodPorId[m.productoId];
+      const texto = normTxt([p?.nombre || m.productoNombre, p?.categoria, p && marcaDe(p), m.motivo, m.nota].join(" "));
+      if (!(palabras.every((w) => texto.includes(w)) || (cod && p && normCodigo(p.codigoBarras).includes(cod)))) return false;
+    }
+    return true;
+  });
+  const entra = filas.reduce((s, m) => s + Math.max(0, Number(m.cantidad) || 0), 0);
+  const sale = filas.reduce((s, m) => s + Math.min(0, Number(m.cantidad) || 0), 0);
+  const productoBuscado = cod ? productoPorCodigo(productos.datos, busca) : null;
+  return (
+    <div>
+      <Cabecera titulo="Movimientos de stock" subtitulo="Histórico de todo lo que cambia el stock: ventas, devoluciones, entradas, inventarios y ajustes manuales." />
+      <div className="flex flex-wrap gap-2 mb-3">
+        {[...PERIODOS, ["todo", "Todos"]].map(([id, txt]) => <PillFiltro key={id} activo={periodo === id} onClick={() => setPeriodo(id)}>{txt}</PillFiltro>)}
+      </div>
+      {periodo === "personalizado" && (
+        <div className="flex flex-wrap items-center gap-3 mb-3 text-sm">
+          <label className="flex items-center gap-2">Desde <input type="date" className={cx(inputCls, "w-auto")} value={desdeTxt} onChange={(e) => setDesdeTxt(e.target.value)} /></label>
+          <label className="flex items-center gap-2">Hasta <input type="date" className={cx(inputCls, "w-auto")} value={hastaTxt} onChange={(e) => setHastaTxt(e.target.value)} /></label>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-3 mb-4">
+        <div className="relative flex-1 min-w-[220px]">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+          <input className={cx(inputCls, "pl-9")} placeholder="Producto, marca, motivo… o escanea el código" value={busca} onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} />
+        </div>
+        <select className={cx(inputCls, "w-auto")} value={tipo} onChange={(e) => setTipo(e.target.value)}>
+          <option value="">Todos los tipos</option>
+          {Object.entries(TIPOS_MOV).map(([id, [txt]]) => <option key={id} value={id}>{txt}</option>)}
+        </select>
+        {productoBuscado && <BotonSecundario icon={SlidersHorizontal} onClick={() => setAjustando(productoBuscado)}>Ajustar stock de {productoBuscado.nombre}</BotonSecundario>}
+      </div>
+      <p className="text-sm text-[#4B5563] mb-3">{filas.length} movimientos · entran <b className="text-[#2E7D4F]">+{entra}</b> · salen <b className="text-[#C64B3F]">{sale}</b> unidades{movs.cargando && " · cargando…"}</p>
+      <Tarjeta className="overflow-x-auto">
+        <table className="w-full text-sm min-w-[720px]">
+          <thead className="text-left">
+            <tr className="border-b border-[#E5E7EB]">
+              {["Fecha", "Producto", "Tipo", "Cantidad", "Stock", "Motivo", "Quién"].map((t) => <th key={t} className="px-4 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">{t}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {filas.slice(0, 500).map((m) => {
+              const p = prodPorId[m.productoId];
+              const [txt, tono] = TIPOS_MOV[m.tipo] || [m.tipo || "—", "neutral"];
+              const q = Number(m.cantidad) || 0;
+              return (
+                <tr key={m.id} className="border-b border-[#F0F1F3] last:border-0 hover:bg-[#F3F4F6]">
+                  <td className="px-4 py-2.5 text-[#4B5563] whitespace-nowrap">{fechaCorta(m.creadoEn)} · {horaCorta(m.creadoEn)}</td>
+                  <td className="px-4 py-2.5">{p ? <button className="text-left text-[#111827] hover:text-[#2563EB]" title="Ajustar stock" onClick={() => setAjustando(p)}>{p.nombre}</button> : <span className="text-[#9CA3AF]">{m.productoNombre || "(producto borrado)"}</span>}</td>
+                  <td className="px-4 py-2.5"><Badge tone={tono}>{txt}</Badge></td>
+                  <td className="px-4 py-2.5 font-semibold" style={{ color: q < 0 ? DESTRUCTIVE : "#2E7D4F" }}>{q > 0 ? "+" : ""}{q}</td>
+                  <td className="px-4 py-2.5 text-[#4B5563] whitespace-nowrap">{m.stockAntes != null ? `${m.stockAntes} → ${m.stockDespues}` : "—"}</td>
+                  <td className="px-4 py-2.5 text-[#4B5563]">{[m.motivo, m.nota].filter(Boolean).join(" · ") || "—"}</td>
+                  <td className="px-4 py-2.5 text-[#4B5563]">{m.por || empPorId[m.empleadoId] || "—"}</td>
+                </tr>
+              );
+            })}
+            {filas.length === 0 && <tr><td colSpan={7} className="px-5 py-8 text-center text-[#4B5563]">{movs.cargando ? "Cargando…" : "No hay movimientos con esos filtros."}</td></tr>}
+          </tbody>
+        </table>
+        {filas.length > 500 && <p className="text-xs text-[#4B5563] px-5 py-3">Se muestran los 500 más recientes. Acota las fechas o busca un producto para ver el resto.</p>}
+      </Tarjeta>
+      <ModalAjusteStock producto={ajustando && prodPorId[ajustando.id]} onClose={() => setAjustando(null)} />
+    </div>
+  );
+}
+
 function Productos({ productos, categorias }) {
+  const [ajustando, setAjustando] = useState(null); // id del producto
   const [modal, setModal] = useState(null); // null | {} | producto
   const [rapido, setRapido] = useState(null);
   const [filtro, setFiltro] = useState("Todas");
@@ -1907,8 +2094,9 @@ function Productos({ productos, categorias }) {
                   </td>
                   <td className="px-5 py-3 text-[#4B5563]">{p.categoria}</td>
                   <td className="px-5 py-3 text-[#111827] font-medium">{euros(conIVA)}</td>
-                  <td className="px-5 py-3"><Badge tone={bajo ? "ambar" : "neutral"}>{p.stockActual ?? 0} {p.unidad}</Badge></td>
+                  <td className="px-5 py-3"><button title="Ajustar stock" onClick={() => setAjustando(p.id)}><Badge tone={bajo ? "ambar" : "neutral"}>{p.stockActual ?? 0} {p.unidad}</Badge></button></td>
                   <td className="px-5 py-3 text-right whitespace-nowrap">
+                    <button onClick={() => setAjustando(p.id)} className="inline-flex items-center gap-1 px-2 py-1.5 text-[#2563EB] font-medium rounded-lg hover:bg-[#2563EB]/10 transition-colors"><SlidersHorizontal size={15} /> Stock</button>
                     <button onClick={() => setModal(p)} className="inline-flex items-center gap-1 px-2 py-1.5 text-[#2563EB] font-medium rounded-lg hover:bg-[#2563EB]/10 transition-colors"><Pencil size={15} /> Editar</button>
                     <button title="Eliminar" onClick={() => confirm(`¿Eliminar "${p.nombre}"?`) && borrarDoc("proshop_productos", p.id)} className="p-1.5 text-[#4B5563] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
                   </td>
@@ -1924,6 +2112,7 @@ function Productos({ productos, categorias }) {
 
       <ModalProducto open={!!modal} onClose={() => setModal(null)} producto={modal?.id ? modal : null} categorias={categorias.datos} productos={productos.datos} />
       <ModalEdicionRapida producto={rapido} onClose={() => setRapido(null)} categorias={categorias.datos} productos={productos.datos} onFichaCompleta={setModal} />
+      <ModalAjusteStock producto={ajustando && productos.datos.find((x) => x.id === ajustando)} onClose={() => setAjustando(null)} />
     </div>
   );
 }
@@ -6088,7 +6277,8 @@ function RecuentoInventario({ inv, productos, categorias, esSuper, currentUser, 
     if (!dif.length) { await actualizarDoc(INV_COL, inv.id, { estado: "ajustado", ajustadoEn: serverTimestamp() }); return; }
     if (!confirm(`Se ajustará el stock de ${dif.length} productos según lo contado. ¿Continuar?`)) return;
     for (const x of dif) {
-      if (productos.datos.some((p) => p.id === x.id)) await actualizarDoc("proshop_productos", x.id, { stockActual: increment(x.contado - x.stockSistema) });
+      const p = productos.datos.find((y) => y.id === x.id);
+      if (p) await moverStock(p, x.contado - x.stockSistema, { tipo: "inventario", motivo: inv.titulo || "Inventario", nota: `Sistema ${x.stockSistema} · contado ${x.contado}`, inventarioId: inv.id });
     }
     await actualizarDoc(INV_COL, inv.id, { estado: "ajustado", ajustadoEn: serverTimestamp() });
   }
@@ -6689,7 +6879,7 @@ function AppProshop({ currentUser, userRole }) {
     panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas", pendientes: "Pendientes de pago",
     fichajes: "Fichajes", productos: "Productos", ofertas: "Ofertas", equipo: "Equipo",
     ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", clientes: "Clientes", bonos: "Bonos regalo", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
-    entradas: "Entradas de mercancía", informes: "Informes",
+    entradas: "Entradas de mercancía", informes: "Informes", movimientos: "Movimientos de stock",
   };
 
   return (
@@ -6723,6 +6913,7 @@ function AppProshop({ currentUser, userRole }) {
           {vista === "bonos" && <BonosRegalo bonos={bonos} clientes={clientes} esSuper={ROLES_BONOS.includes(userRole)} />}
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
           {vista === "productos" && <Productos productos={productos} categorias={categorias} />}
+          {vista === "movimientos" && <MovimientosStock productos={productos} empleados={empleados} />}
           {vista === "ofertas" && <Ofertas ofertas={ofertas} productos={productos} categorias={categorias} />}
           {vista === "inventario" && <Inventarios productos={productos} categorias={categorias} inventarios={inventarios} programas={programasInv} userRole={userRole} currentUser={currentUser} />}
           {vista === "entradas" && <EntradasMercancia entradas={entradas} productos={productos} empleados={empleados} esSuper={userRole === "superadmin"} />}
