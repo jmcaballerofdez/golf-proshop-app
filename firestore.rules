@@ -92,6 +92,13 @@ service cloud.firestore {
       allow read, write: if request.auth != null
         && request.auth.token.email == "jmcaballerofdez@gmail.com";
     }
+    // — Catálogo público de la tienda online (shopgolf.eu) —
+    // La web lo lee sin iniciar sesión. Lo rellena el servidor desde el
+    // Proshop (no pasa por estas reglas). Nadie escribe desde las apps.
+    match /tienda_catalogo/{productoId} {
+      allow read: if true;
+      allow write: if false;
+    }
     // — Pedidos de la tienda online (shopgolf.eu) —
     // Los crea y marca como pagados el servidor (Cloud Functions + Redsys),
     // que no pasa por estas reglas. Desde el Proshop solo el superadmin los
