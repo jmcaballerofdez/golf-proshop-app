@@ -6478,7 +6478,7 @@ function ModalProveedor({ open, onClose, proveedor, nombreInicial = "", proveedo
 
   return (
     <Modal open onClose={onClose} title={proveedor ? (editando ? "Editar proveedor" : proveedor.nombre) : "Nuevo proveedor"} wide>
-      {editando ? (
+      {editando || !proveedor ? (
         <>
           {seccion("Empresa")}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
