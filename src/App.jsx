@@ -22,7 +22,7 @@ import { BookOpen, ScanBarcode, Undo2, FileSpreadsheet,
   GraduationCap, Wrench, Wallet, Home, Banknote, Lock, Unlock,
   Mail, UserPlus, Shield, Loader2, Settings2, AlertOctagon, ClipboardCheck,
   Globe, ImagePlus, Star, ZoomIn, Contact, Upload, Download, Search, RotateCcw, Printer, MessageCircle, Gift,
-  BarChart3, Truck, PackagePlus, ArrowLeftRight, Building2, TrendingUp, TrendingDown, SlidersHorizontal,
+  BarChart3, Truck, PackagePlus, ArrowLeftRight, Building2, Copy, TrendingUp, TrendingDown, SlidersHorizontal,
 } from "lucide-react";
 
 // ─── Firebase Config ───────────────────────────────────────────────
@@ -1707,13 +1707,27 @@ function CodigoBarras({ codigo, alto = 28, className = "" }) {
 
 const r4 = (n) => Math.round((Number(n) || 0) * 10000) / 10000;
 const numTxt = (v) => Number(String(v ?? "").replace(",", "."));
-function ModalProducto({ open, onClose, producto, categorias, productos = [], onGuardado }) {
+// Datos de un producto para usarlo como plantilla de otro nuevo (copia).
+// No se copian el código de barras, el stock ni la publicación en la web.
+function datosCopia(p) {
+  const { id, creadoEn, actualizadoEn, codigoBarras, stockActual, ...resto } = p || {};
+  return { ...resto, codigoBarras: "", stockActual: 0, web: { ...WEB_VACIO, ...(p?.web || {}), publicar: false } };
+}
+const nuevoIdProducto = () => doc(coleccionClub("proshop_productos")).id;
+function ModalProducto({ open, onClose, producto, plantilla, categorias, productos = [], onGuardado, onDuplicar }) {
   const vacio = { nombre: "", categoria: categorias[0]?.nombre || "", precioVentaSinIVA: "", porcentajeIVA: IVA_DEFECTO, codigoBarras: "", imagen: "", stockActual: 0, stockMinimo: 3, unidad: "ud", proveedor: "", precioCoste: "", color: "", talla: "", activo: true, web: WEB_VACIO };
   const [form, setForm] = useState(vacio);
-  const [idNuevo] = useState(() => doc(coleccionClub("proshop_productos")).id);
+  // Cada producto nuevo lleva su propio ID (antes se repetía si se creaban dos seguidos).
+  const [idNuevo, setIdNuevo] = useState(nuevoIdProducto);
+  const [copiaDe, setCopiaDe] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [pvpEdit, setPvpEdit] = useState(null); // texto del PVP mientras se escribe
-  useEffect(() => { setForm(producto ? { ...vacio, ...producto, web: { ...WEB_VACIO, ...(producto.web || {}) } } : vacio); setPvpEdit(null); }, [producto, open]);
+  useEffect(() => {
+    setForm(producto ? { ...vacio, ...producto, web: { ...WEB_VACIO, ...(producto.web || {}) } } : plantilla ? { ...vacio, ...datosCopia(plantilla) } : vacio);
+    setCopiaDe(!producto && plantilla ? plantilla.nombre || "" : "");
+    setPvpEdit(null);
+    if (open && !producto) setIdNuevo(nuevoIdProducto());
+  }, [producto, plantilla, open]);
   const productoId = producto?.id || idNuevo;
   const precioConIVA = (numTxt(form.precioVentaSinIVA) || 0) * (1 + (numTxt(form.porcentajeIVA) || 0) / 100);
   // Si la familia del producto ya no está en la lista, se mantiene (no se cambia sola al guardar).
@@ -1726,9 +1740,10 @@ function ModalProducto({ open, onClose, producto, categorias, productos = [], on
   }
 
   const duplicado = normCodigo(form.codigoBarras) ? productos.find((p) => p.id !== productoId && normCodigo(p.codigoBarras) === normCodigo(form.codigoBarras)) : null;
-  async function guardar() {
+  async function guardar(otraCopia = false) {
     if (guardando) return;
     if (!form.nombre.trim()) { alert("El producto necesita un nombre."); return; }
+    if (copiaDe && !otraCopia && normTxt(form.nombre) === normTxt(copiaDe) && !form.talla && !form.color && !confirm("La copia tiene el mismo nombre que el original. ¿Guardar igualmente?")) return;
     if (duplicado) { alert(`El código de barras ya lo tiene «${duplicado.nombre}». Cámbialo o quítalo antes de guardar.`); return; }
     if (!(numTxt(form.precioVentaSinIVA) >= 0)) { alert("Revisa el precio: no es un número válido."); return; }
     setGuardando(true);
@@ -1748,13 +1763,20 @@ function ModalProducto({ open, onClose, producto, categorias, productos = [], on
         if (data.stockActual) await crearDoc(COL_MOVS, { productoId, productoNombre: data.nombre, tipo: "alta", cantidad: data.stockActual, motivo: "Stock inicial al crear el producto", stockAntes: 0, stockDespues: data.stockActual, por: quienSoy() });
       }
       onGuardado?.({ id: productoId, ...data });
-      onClose();
+      if (otraCopia) {
+        // Se queda abierta con los mismos datos para la siguiente variante (talla, color…).
+        setIdNuevo(nuevoIdProducto());
+        setCopiaDe(data.nombre);
+        setForm((f) => ({ ...f, codigoBarras: "", stockActual: 0 }));
+        alert(`✓ Guardado «${data.nombre}${data.talla ? " · " + data.talla : ""}${data.color ? " · " + data.color : ""}». Cambia lo que sea distinto para la siguiente copia.`);
+      } else onClose();
     } catch (e) { alert("No se pudo guardar el producto. Revisa la conexión.\n" + (e?.message || e)); }
     finally { setGuardando(false); }
   }
 
   return (
-    <Modal open={open} onClose={onClose} title={producto ? "Editar producto" : "Nuevo producto"} wide>
+    <Modal open={open} onClose={onClose} title={producto ? "Editar producto" : copiaDe ? "Copia de producto" : "Nuevo producto"} wide>
+      {copiaDe && <div className="mb-4 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-3 text-sm text-[#1E3A8A]">📋 Copia de <b>{copiaDe}</b>. Cambia solo lo que sea distinto (nombre, talla, color, código de barras…). El stock empieza en 0 y no se publica en la web hasta que lo marques.</div>}
       <FotoProducto imagen={form.imagen || ""} setImagen={(url) => setForm((f) => ({ ...f, imagen: url }))} productoId={productoId} nombre={form.nombre} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
         <Field label="Nombre del producto">
@@ -1803,7 +1825,11 @@ function ModalProducto({ open, onClose, producto, categorias, productos = [], on
       </div>
       <label className="flex items-center gap-2 text-sm text-[#111827] mb-4"><input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={form.activo !== false} onChange={(e) => setForm({ ...form, activo: e.target.checked })} /> Producto activo (si lo desmarcas, deja de salir en el TPV y en los inventarios, pero no se borra)</label>
       <SeccionTiendaOnline web={form.web || WEB_VACIO} setWeb={(upd) => setForm((f) => ({ ...f, web: typeof upd === "function" ? upd(f.web || WEB_VACIO) : upd }))} productoId={productoId} nombreTPV={form.nombre} precioTPV={precioConIVA} />
-      <div className="pt-2"><BotonPrimario onClick={guardar} disabled={guardando}>{guardando ? "Guardando…" : "Guardar producto"}</BotonPrimario></div>
+      <div className="pt-2 flex gap-2 flex-wrap">
+        <BotonPrimario onClick={() => guardar()} disabled={guardando}>{guardando ? "Guardando…" : "Guardar producto"}</BotonPrimario>
+        {!producto && <BotonSecundario icon={Copy} onClick={() => guardar(true)}>Guardar y hacer otra copia</BotonSecundario>}
+        {producto && onDuplicar && <BotonSecundario icon={Copy} onClick={() => onDuplicar(form)}>Duplicar este producto</BotonSecundario>}
+      </div>
     </Modal>
   );
 }
@@ -2101,6 +2127,7 @@ function Productos({ productos, categorias }) {
                   <td className="px-3 py-3 whitespace-nowrap"><button title="Ajustar stock" onClick={() => setAjustando(p.id)}><Badge tone={bajo ? "ambar" : "neutral"}>{p.stockActual ?? 0} {p.unidad}</Badge></button></td>
                   <td className="px-2 py-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
                     <button title="Ajustar stock" onClick={() => setAjustando(p.id)} className="inline-flex items-center gap-1 px-2 py-1.5 text-[#2563EB] font-medium rounded-lg hover:bg-[#2563EB]/10 transition-colors"><SlidersHorizontal size={15} /> Stock</button>
+                    <button title="Duplicar (crear uno nuevo copiando sus datos)" onClick={() => setModal({ plantilla: p })} className="p-1.5 text-[#4B5563] hover:text-[#2563EB] rounded-lg hover:bg-[#2563EB]/10 transition-colors"><Copy size={15} /></button>
                     <button title="Editar ficha completa" onClick={() => setModal(p)} className="inline-flex items-center gap-1 px-2 py-1.5 text-[#2563EB] font-medium rounded-lg hover:bg-[#2563EB]/10 transition-colors"><Pencil size={15} /></button>
                     <button title="Eliminar" onClick={() => confirm(`¿Eliminar "${p.nombre}"?`) && borrarDoc("proshop_productos", p.id)} className="p-1.5 text-[#4B5563] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
                   </td>
@@ -2114,7 +2141,7 @@ function Productos({ productos, categorias }) {
         </table>
       </Tarjeta>
 
-      <ModalProducto open={!!modal} onClose={() => setModal(null)} producto={modal?.id ? modal : null} categorias={categorias.datos} productos={productos.datos} />
+      <ModalProducto open={!!modal} onClose={() => setModal(null)} producto={modal?.id ? modal : null} plantilla={modal?.plantilla || null} categorias={categorias.datos} productos={productos.datos} onDuplicar={(p) => setModal({ plantilla: p })} />
       <ModalEdicionRapida producto={rapido} onClose={() => setRapido(null)} categorias={categorias.datos} productos={productos.datos} onFichaCompleta={setModal} />
       <ModalAjusteStock producto={ajustando && productos.datos.find((x) => x.id === ajustando)} onClose={() => setAjustando(null)} />
     </div>
