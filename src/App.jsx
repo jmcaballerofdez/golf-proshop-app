@@ -2128,7 +2128,8 @@ function MovimientosStock({ productos, empleados }) {
   );
 }
 
-function Productos({ productos, categorias }) {
+function Productos({ productos, categorias, ofertas }) {
+  const campanasHoy = (ofertas?.datos || []).filter((c) => estadoCampana(c) === "vigente");
   const [ajustando, setAjustando] = useState(null); // id del producto
   const [modal, setModal] = useState(null); // null | {} | producto
   const [rapido, setRapido] = useState(null);
@@ -2183,7 +2184,15 @@ function Productos({ productos, categorias }) {
                     </div>
                   </td>
                   <td className="px-3 py-3 text-[#4B5563]">{p.categoria}</td>
-                  <td className="px-3 py-3 text-[#111827] font-medium whitespace-nowrap">{euros(conIVA)}</td>
+                  <td className="px-3 py-3 text-[#111827] font-medium whitespace-nowrap">{(() => {
+                    const pv = precioVigente(p, campanasHoy, new Date());
+                    if (!pv.campana) return euros(conIVA);
+                    return <span title={"Oferta: " + (pv.campana.nombre || textoDescuento(pv.campana, euros))}>
+                      <span className="block text-xs text-[#9CA3AF] line-through">{euros(pv.precioOriginalConIVA)}</span>
+                      <span className="block text-[#C64B3F] font-semibold">{euros(pv.precioConIVA)}</span>
+                      <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#C64B3F]">Oferta</span>
+                    </span>;
+                  })()}</td>
                   <td className="px-3 py-3 whitespace-nowrap"><button title="Ajustar stock" onClick={() => setAjustando(p.id)}><Badge tone={bajo ? "ambar" : "neutral"}>{p.stockActual ?? 0} {p.unidad}</Badge></button></td>
                   <td className="px-2 py-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
                     <button title="Ajustar stock" onClick={() => setAjustando(p.id)} className="inline-flex items-center gap-1 px-2 py-1.5 text-[#2563EB] font-medium rounded-lg hover:bg-[#2563EB]/10 transition-colors"><SlidersHorizontal size={15} /> Stock</button>
@@ -7382,7 +7391,7 @@ function AppProshop({ currentUser, userRole }) {
           {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb />}
           {vista === "bonos" && <BonosRegalo bonos={bonos} clientes={clientes} esSuper={ROLES_BONOS.includes(userRole)} />}
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
-          {vista === "productos" && <Productos productos={productos} categorias={categorias} />}
+          {vista === "productos" && <Productos productos={productos} categorias={categorias} ofertas={ofertas} />}
           {vista === "movimientos" && <MovimientosStock productos={productos} empleados={empleados} />}
           {vista === "proveedores" && <Proveedores proveedores={proveedores} productos={productos} entradas={entradas} userRole={userRole} />}
           <datalist id="lista-proveedores-todos">{nombresProveedores.map((n) => <option key={n} value={n} />)}</datalist>
