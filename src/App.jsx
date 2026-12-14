@@ -5714,7 +5714,9 @@ function ImportarConteoGm({ open, onClose, productos, currentUser, onCreado }) {
 }
 
 function ModalNuevoRecuento({ open, onClose, productos, familias }) {
-  const [tipo, setTipo] = useState("familia");
+  const [tipo, setTipo] = useState("mixto");
+  const [famSel, setFamSel] = useState([]); // familias elegidas (a medida)
+  const [marSel, setMarSel] = useState([]); // marcas elegidas (a medida)
   const [familia, setFamilia] = useState("");
   const [seccion, setSeccion] = useState("");
   const [cantidad, setCantidad] = useState(20);
@@ -5722,9 +5724,18 @@ function ModalNuevoRecuento({ open, onClose, productos, familias }) {
   const [busca, setBusca] = useState("");
   const [aviso, setAviso] = useState("");
   const [creando, setCreando] = useState(false);
-  useEffect(() => { if (open) { setElegidos([]); setBusca(""); setAviso(""); setCreando(false); } }, [open]);
+  useEffect(() => { if (open) { setElegidos([]); setFamSel([]); setMarSel([]); setBusca(""); setAviso(""); setCreando(false); } }, [open]);
   if (!open) return null;
   const activos = productos.datos.filter((p) => p.activo !== false);
+  const marcas = [...new Set(activos.map(marcaDe).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
+  const alternar = (set) => (v) => set((l) => (l.includes(v) ? l.filter((x) => x !== v) : [...l, v]));
+  // A medida: productos de las familias elegidas (y de las marcas elegidas, si hay) + los productos sueltos.
+  const listaMixta = () => {
+    const porFiltro = famSel.length || marSel.length ? activos.filter((p) => (!famSel.length || famSel.includes(p.categoria || "")) && (!marSel.length || marSel.includes(marcaDe(p)))) : [];
+    const ids = new Set(porFiltro.map((p) => p.id));
+    return [...porFiltro, ...elegidos.filter((id) => !ids.has(id)).map((id) => activos.find((p) => p.id === id)).filter(Boolean)];
+  };
+  const nMixto = tipo === "mixto" ? listaMixta().length : 0;
   const secciones = SECCIONES_WEB.filter(([id]) => activos.some((p) => seccionDe(p) === id));
   const palabras = normTxt(busca).split(/\s+/).filter(Boolean), cod = normCodigo(busca);
   const resultados = busca.trim() ? activos.filter((p) => !elegidos.includes(p.id) && (palabras.every((w) => normTxt([p.nombre, p.categoria, marcaDe(p), p.color, p.talla].join(" ")).includes(w)) || (cod && normCodigo(p.codigoBarras).includes(cod)))).slice(0, 30) : [];
@@ -5742,11 +5753,16 @@ function ModalNuevoRecuento({ open, onClose, productos, familias }) {
     if (tipo === "familia") { if (!familia) { alert("Elige la familia."); return; } lista = activos.filter((p) => (p.categoria || "") === familia); titulo = "Inventario de " + familia; }
     if (tipo === "seccion") { if (!seccion) { alert("Elige la sección."); return; } lista = productosDeSeccion(activos, seccion); titulo = "Inventario de la sección " + nombreSeccion(seccion); }
     if (tipo === "productos") { lista = elegidos.map((id) => activos.find((p) => p.id === id)).filter(Boolean); titulo = lista.length === 1 ? "Recuento de " + lista[0].nombre : `Recuento de ${lista.length} productos`; }
+    if (tipo === "mixto") {
+      lista = listaMixta();
+      const partes = [...famSel, ...marSel];
+      titulo = partes.length ? "Inventario de " + (partes.length <= 3 ? partes.join(", ") : `${partes.length} familias/marcas`) + (elegidos.length ? ` + ${elegidos.length} producto(s)` : "") : lista.length === 1 ? "Recuento de " + lista[0].nombre : `Recuento de ${lista.length} productos`;
+    }
     if (tipo === "aleatorio") { lista = barajar(activos).slice(0, Math.max(1, Number(cantidad) || 20)); titulo = "Recuento aleatorio"; }
-    if (!lista.length) { alert(tipo === "productos" ? "Añade al menos un producto." : "No hay productos en esa selección."); return; }
+    if (!lista.length) { alert(tipo === "mixto" ? "Elige al menos una familia, una marca o un producto." : tipo === "productos" ? "Añade al menos un producto." : "No hay productos en esa selección."); return; }
     setCreando(true);
     try {
-      await crearDoc(INV_COL, { tipo, familia: tipo === "familia" ? familia : "", seccion: tipo === "seccion" ? seccion : "", titulo, fecha: fechaId(), estado: "pendiente", items: itemsDe(lista) });
+      await crearDoc(INV_COL, { tipo, familia: tipo === "familia" ? familia : "", ...(tipo === "mixto" ? { familias: famSel, marcas: marSel } : {}), seccion: tipo === "seccion" ? seccion : "", titulo, fecha: fechaId(), estado: "pendiente", items: itemsDe(lista) });
       onClose();
     } catch (e) { alert("No se pudo crear el recuento. Revisa la conexión."); setCreando(false); }
   }
@@ -5754,6 +5770,7 @@ function ModalNuevoRecuento({ open, onClose, productos, familias }) {
     <Modal open={open} onClose={onClose} title="Nuevo recuento ahora">
       <Field label="Tipo">
         <select className={inputCls} value={tipo} onChange={(e) => setTipo(e.target.value)}>
+          <option value="mixto">A medida (elegir familias, marcas y productos)</option>
           <option value="familia">Por familia</option>
           <option value="seccion">Por sección</option>
           <option value="productos">Por producto (elegir uno o varios)</option>
@@ -5766,7 +5783,20 @@ function ModalNuevoRecuento({ open, onClose, productos, familias }) {
         <Field label="Sección"><select className={inputCls} value={seccion} onChange={(e) => setSeccion(e.target.value)}><option value="">Elige…</option>{secciones.map(([id, n]) => <option key={id} value={id}>{n} ({productosDeSeccion(activos, id).length})</option>)}</select></Field>
         <p className="text-xs text-[#4B5563] -mt-2 mb-3">La sección es la de la tienda online (ficha completa del producto → Tienda online). {secciones.length === 0 && "Todavía ningún producto tiene sección."}</p>
       </>}
-      {tipo === "productos" && <>
+      {tipo === "mixto" && <>
+        <p className="text-[13px] font-medium text-[#111827] mb-1.5">Familias {famSel.length > 0 && <span className="text-[#2563EB]">({famSel.length})</span>}</p>
+        <div className="flex flex-wrap gap-1.5 mb-3 max-h-40 overflow-y-auto">
+          {familias.map((f) => { const n = activos.filter((p) => (p.categoria || "") === f).length; return n > 0 && <PillFiltro key={f} activo={famSel.includes(f)} onClick={() => alternar(setFamSel)(f)}>{f} ({n})</PillFiltro>; })}
+        </div>
+        {marcas.length > 0 && <>
+          <p className="text-[13px] font-medium text-[#111827] mb-1.5">Marcas {marSel.length > 0 && <span className="text-[#2563EB]">({marSel.length})</span>}</p>
+          <div className="flex flex-wrap gap-1.5 mb-3 max-h-40 overflow-y-auto">
+            {marcas.map((m) => <PillFiltro key={m} activo={marSel.includes(m)} onClick={() => alternar(setMarSel)(m)}>{m}</PillFiltro>)}
+          </div>
+        </>}
+        <p className="text-xs text-[#4B5563] mb-3">Si eliges familias y marcas a la vez, entran los productos de esas familias que sean de esas marcas. Abajo puedes añadir además productos sueltos.</p>
+      </>}
+      {(tipo === "productos" || tipo === "mixto") && <>
         <Field label="Añadir productos (busca o lee el código con la pistola)">
           <input autoFocus className={inputCls} placeholder="Nombre, marca, color… o escanea" value={busca} onChange={(e) => { setBusca(e.target.value); setAviso(""); }} onKeyDown={enterBusca} />
         </Field>
@@ -5780,7 +5810,7 @@ function ModalNuevoRecuento({ open, onClose, productos, familias }) {
             ))}
           </div>
         )}
-        <p className="text-[13px] font-medium text-[#111827] mb-2">Productos elegidos: {elegidos.length}</p>
+        <p className="text-[13px] font-medium text-[#111827] mb-2">{tipo === "mixto" ? "Productos sueltos" : "Productos elegidos"}: {elegidos.length}</p>
         <div className="space-y-1.5 max-h-56 overflow-y-auto mb-4">
           {elegidos.map((id) => { const p = activos.find((x) => x.id === id); return p && (
             <div key={id} className="flex items-center justify-between gap-2 text-sm bg-[#F3F4F6] rounded-lg px-3 py-1.5">
@@ -5791,6 +5821,7 @@ function ModalNuevoRecuento({ open, onClose, productos, familias }) {
           {elegidos.length === 0 && <p className="text-xs text-[#6B7280]">Busca arriba o lee códigos con la pistola para ir añadiendo.</p>}
         </div>
       </>}
+      {tipo === "mixto" && <p className="text-sm font-medium text-[#111827] mb-3">Se van a contar <b>{nMixto}</b> productos.</p>}
       {tipo === "aleatorio" && <Field label="Nº de productos"><input type="number" min="1" className={inputCls} value={cantidad} onChange={(e) => setCantidad(e.target.value)} /></Field>}
       <BotonPrimario onClick={crear} disabled={creando}>{creando ? "Creando…" : "Crear recuento"}</BotonPrimario>
     </Modal>
