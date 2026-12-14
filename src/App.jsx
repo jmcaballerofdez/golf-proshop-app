@@ -1707,6 +1707,47 @@ function CodigoBarras({ codigo, alto = 28, className = "" }) {
 
 const r4 = (n) => Math.round((Number(n) || 0) * 10000) / 10000;
 const numTxt = (v) => Number(String(v ?? "").replace(",", "."));
+// Accesorios de un producto: otros productos del catálogo que se ofrecen con él
+// (p. ej. carro Kaddam → batería de litio, soporte de paraguas…). Se guardan
+// como lista de IDs en producto.accesorios.
+function EditorAccesorios({ ids = [], setIds, productos, productoId }) {
+  const [busca, setBusca] = useState("");
+  const porId = (id) => productos.find((p) => p.id === id);
+  const palabras = normTxt(busca).split(/\s+/).filter(Boolean), cod = normCodigo(busca);
+  const resultados = busca.trim() ? productos.filter((p) => p.id !== productoId && !ids.includes(p.id) && p.activo !== false
+    && (palabras.every((w) => normTxt([p.nombre, p.categoria, marcaDe(p), p.color, p.talla].join(" ")).includes(w)) || (cod && normCodigo(p.codigoBarras) === cod))).slice(0, 8) : [];
+  const añadir = (p) => { setIds([...ids, p.id]); setBusca(""); };
+  const mover = (i, d) => { const n = [...ids]; const j = i + d; if (j < 0 || j >= n.length) return; [n[i], n[j]] = [n[j], n[i]]; setIds(n); };
+  return (
+    <div className="mt-2 mb-4 rounded-2xl border border-[#E5E7EB] bg-[#F6F6F7] p-4">
+      <div className="flex items-center gap-2 font-semibold text-[#111827] mb-1"><PackagePlus size={17} /> Accesorios</div>
+      <p className="text-xs text-[#4B5563] mb-3">Productos que se ofrecen junto a este (batería, soporte de paraguas…). Salen en el TPV al venderlo y en la web para añadirlos. Cada accesorio tiene que existir como producto, con su precio y su stock.</p>
+      <div className="space-y-1.5 mb-3">
+        {ids.map((id, i) => { const a = porId(id); return (
+          <div key={id} className="flex items-center gap-2 text-sm bg-white border border-[#E5E7EB] rounded-lg px-3 py-1.5">
+            <span className={cx("flex-1 truncate", !a && "text-[#9CA3AF]")}>{a ? a.nombre : "(producto borrado)"}</span>
+            {a && <span className="text-[#4B5563] whitespace-nowrap">{euros(pvpConIVA(a))}</span>}
+            <button type="button" title="Subir" onClick={() => mover(i, -1)} className="text-[#6B7280] hover:text-[#2563EB] px-1">↑</button>
+            <button type="button" title="Quitar" onClick={() => setIds(ids.filter((x) => x !== id))} className="text-[#6B7280] hover:text-[#C64B3F]"><X size={15} /></button>
+          </div>
+        ); })}
+        {ids.length === 0 && <p className="text-xs text-[#6B7280]">Sin accesorios.</p>}
+      </div>
+      <input className={inputCls} placeholder="Buscar un producto para añadirlo como accesorio…" value={busca} onChange={(e) => setBusca(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (resultados.length === 1) añadir(resultados[0]); } }} />
+      {resultados.length > 0 && (
+        <div className="border border-[#E5E7EB] rounded-xl max-h-56 overflow-y-auto mt-1 bg-white">
+          {resultados.map((p) => (
+            <button key={p.id} type="button" onClick={() => añadir(p)} className="w-full text-left px-3 py-2 text-sm hover:bg-[#F3F4F6] flex justify-between gap-2 border-b border-[#F0F1F3] last:border-0">
+              <span className="truncate">{p.nombre}<span className="text-xs text-[#6B7280]"> · {euros(pvpConIVA(p))}</span></span><Plus size={15} className="text-[#2563EB] flex-shrink-0" />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Datos de un producto para usarlo como plantilla de otro nuevo (copia).
 // No se copian el código de barras, el stock ni la publicación en la web.
 function datosCopia(p) {
@@ -1824,6 +1865,7 @@ function ModalProducto({ open, onClose, producto, plantilla, categorias, product
         </Field>
       </div>
       <label className="flex items-center gap-2 text-sm text-[#111827] mb-4"><input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={form.activo !== false} onChange={(e) => setForm({ ...form, activo: e.target.checked })} /> Producto activo (si lo desmarcas, deja de salir en el TPV y en los inventarios, pero no se borra)</label>
+      <EditorAccesorios ids={form.accesorios || []} setIds={(ids) => setForm((f) => ({ ...f, accesorios: ids }))} productos={productos} productoId={productoId} />
       <SeccionTiendaOnline web={form.web || WEB_VACIO} setWeb={(upd) => setForm((f) => ({ ...f, web: typeof upd === "function" ? upd(f.web || WEB_VACIO) : upd }))} productoId={productoId} nombreTPV={form.nombre} precioTPV={precioConIVA} />
       <div className="pt-2 flex gap-2 flex-wrap">
         <BotonPrimario onClick={() => guardar()} disabled={guardando}>{guardando ? "Guardando…" : "Guardar producto"}</BotonPrimario>
@@ -3084,6 +3126,33 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos, venta
             ))}
             {lineas.length === 0 && <p className="text-sm text-[#4B5563]">Añade productos al ticket.</p>}
           </div>
+          {(() => {
+            // Accesorios de lo que hay en el ticket (sin repetir y sin los que ya están puestos).
+            const enTicket = new Set(carrito.map((l) => l.producto.id));
+            const vistos = new Set();
+            const grupos = carrito.filter((l) => (l.producto.accesorios || []).length).map((l) => ({
+              producto: l.producto,
+              accs: l.producto.accesorios.map((id) => productos.datos.find((p) => p.id === id))
+                .filter((a) => a && a.activo !== false && !enTicket.has(a.id) && !vistos.has(a.id) && vistos.add(a.id)),
+            })).filter((g) => g.accs.length);
+            if (!grupos.length) return null;
+            return (
+              <div className="mb-4 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-3">
+                {grupos.map((g) => (
+                  <div key={g.producto.id} className="mb-2 last:mb-0">
+                    <p className="text-xs font-semibold text-[#1E3A8A] mb-1.5">➕ Accesorios para {g.producto.nombre}</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {g.accs.map((a) => (
+                        <button key={a.id} onClick={() => añadir(a)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-white border border-[#BFDBFE] text-[#1E3A8A] hover:bg-[#DBEAFE]">
+                          <Plus size={12} /> {a.nombre} · {euros(precioDe(a).precioConIVA)}{(a.stockActual ?? 0) <= 0 && <span className="text-[#C64B3F]"> · sin stock</span>}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
           </>)}
 
           <Field label="Empleado">
