@@ -348,15 +348,16 @@ function docClub(nombre, id) { return doc(db, "clubes", CLUB_ID, nombre, id); }
 function useColeccion(nombre, ordenarPor = "creadoEn", dir = "desc") {
   const [datos, setDatos] = useState([]);
   const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState("");
   useEffect(() => {
     const q = query(coleccionClub(nombre), orderBy(ordenarPor, dir));
     const unsub = onSnapshot(q, (snap) => {
       setDatos(snap.docs.map((d) => ({ ...d.data(), id: d.id })));
-      setCargando(false);
-    }, (err) => { console.error(`Error leyendo ${nombre}:`, err); setCargando(false); });
+      setCargando(false); setError("");
+    }, (err) => { console.error(`Error leyendo ${nombre}:`, err); setError(String(err?.code || err?.message || err)); setCargando(false); });
     return () => unsub();
   }, [nombre, ordenarPor, dir]);
-  return { datos, cargando };
+  return { datos, cargando, error };
 }
 async function crearDoc(coleccion, data) { return addDoc(coleccionClub(coleccion), { ...data, creadoEn: serverTimestamp() }); }
 async function actualizarDoc(coleccion, id, data) { return updateDoc(docClub(coleccion, id), data); }
@@ -5080,7 +5081,7 @@ function Ofertas({ ofertas, productos, categorias }) {
             </Tarjeta>
           );
         })}
-        {ofertas.datos.length === 0 && <p className="text-sm text-[#4B5563] col-span-full py-6 text-center">No hay campañas creadas todavía.</p>}
+        {ofertas.datos.length === 0 && <p className="text-sm text-[#4B5563] col-span-full py-6 text-center">{ofertas.cargando ? "Cargando campañas…" : ofertas.error ? <span className="text-[#C64B3F]">No se han podido leer las campañas ({ofertas.error}). Recarga la página; si sigue igual, avisa a José.</span> : "No hay campañas creadas todavía."}</p>}
       </div>
       <ModalOferta open={!!modal} onClose={() => setModal(null)} oferta={modal?.id ? modal : null} productos={productos.datos} categorias={categorias.datos} />
     </div>
