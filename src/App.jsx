@@ -2068,14 +2068,14 @@ function Productos({ productos, categorias }) {
       </div>
 
       <Tarjeta className="overflow-x-auto">
-        <table className="w-full text-sm min-w-[640px]">
+        <table className="w-full text-sm min-w-[600px]">
           <thead className="text-left">
             <tr className="border-b border-[#E5E7EB]">
               <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Producto</th>
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Categoría</th>
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Precio (IVA incl.)</th>
-              <th className="px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Stock</th>
-              <th className="px-5 py-3.5"></th>
+              <th className="px-3 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Categoría</th>
+              <th className="px-3 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">PVP</th>
+              <th className="px-3 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]">Stock</th>
+              <th className="px-2 py-3.5 sticky right-0 bg-white/95"></th>
             </tr>
           </thead>
           <tbody>
@@ -2087,17 +2087,20 @@ function Productos({ productos, categorias }) {
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-3">
                       <MiniaturaProducto producto={p} size={44} />
-                      <span><span className="block text-[#111827] font-medium">{p.nombre}<LapizNombre onClick={() => setRapido(p)} /></span>{p.codigoBarras ? <CodigoBarras codigo={p.codigoBarras} alto={20} className="mt-1" /> : <span className="block text-[11px] text-[#9CA3AF]">Sin código de barras</span>}</span>
-                      {p.activo === false && <Badge tone="neutral">Desactivado</Badge>}
-                      {p.web?.publicar && <Badge tone={p.web?.fotos?.length ? "verde" : "dorado"}>{p.web?.fotos?.length ? "Web" : "Web · sin foto"}</Badge>}
+                      <span className="min-w-0"><span className="block text-[#111827] font-medium">{p.nombre}<LapizNombre onClick={() => setRapido(p)} /></span>{p.codigoBarras ? <CodigoBarras codigo={p.codigoBarras} alto={20} className="mt-1" /> : <span className="block text-[11px] text-[#9CA3AF]">Sin código de barras</span>}
+                        {(p.activo === false || p.web?.publicar) && <span className="flex flex-wrap gap-1 mt-1">
+                          {p.activo === false && <Badge tone="neutral">Desactivado</Badge>}
+                          {p.web?.publicar && <Badge tone={p.web?.fotos?.length ? "verde" : "dorado"}>{p.web?.fotos?.length ? "Web" : "Web · sin foto"}</Badge>}
+                        </span>}
+                      </span>
                     </div>
                   </td>
-                  <td className="px-5 py-3 text-[#4B5563]">{p.categoria}</td>
-                  <td className="px-5 py-3 text-[#111827] font-medium">{euros(conIVA)}</td>
-                  <td className="px-5 py-3"><button title="Ajustar stock" onClick={() => setAjustando(p.id)}><Badge tone={bajo ? "ambar" : "neutral"}>{p.stockActual ?? 0} {p.unidad}</Badge></button></td>
-                  <td className="px-5 py-3 text-right whitespace-nowrap">
-                    <button onClick={() => setAjustando(p.id)} className="inline-flex items-center gap-1 px-2 py-1.5 text-[#2563EB] font-medium rounded-lg hover:bg-[#2563EB]/10 transition-colors"><SlidersHorizontal size={15} /> Stock</button>
-                    <button onClick={() => setModal(p)} className="inline-flex items-center gap-1 px-2 py-1.5 text-[#2563EB] font-medium rounded-lg hover:bg-[#2563EB]/10 transition-colors"><Pencil size={15} /> Editar</button>
+                  <td className="px-3 py-3 text-[#4B5563]">{p.categoria}</td>
+                  <td className="px-3 py-3 text-[#111827] font-medium whitespace-nowrap">{euros(conIVA)}</td>
+                  <td className="px-3 py-3 whitespace-nowrap"><button title="Ajustar stock" onClick={() => setAjustando(p.id)}><Badge tone={bajo ? "ambar" : "neutral"}>{p.stockActual ?? 0} {p.unidad}</Badge></button></td>
+                  <td className="px-2 py-3 text-right whitespace-nowrap sticky right-0 bg-white/95">
+                    <button title="Ajustar stock" onClick={() => setAjustando(p.id)} className="inline-flex items-center gap-1 px-2 py-1.5 text-[#2563EB] font-medium rounded-lg hover:bg-[#2563EB]/10 transition-colors"><SlidersHorizontal size={15} /> Stock</button>
+                    <button title="Editar ficha completa" onClick={() => setModal(p)} className="inline-flex items-center gap-1 px-2 py-1.5 text-[#2563EB] font-medium rounded-lg hover:bg-[#2563EB]/10 transition-colors"><Pencil size={15} /></button>
                     <button title="Eliminar" onClick={() => confirm(`¿Eliminar "${p.nombre}"?`) && borrarDoc("proshop_productos", p.id)} className="p-1.5 text-[#4B5563] hover:text-[#E2685C] rounded-lg hover:bg-[#E2685C29] transition-colors"><Trash2 size={15} /></button>
                   </td>
                 </tr>
