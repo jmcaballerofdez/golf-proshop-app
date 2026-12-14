@@ -22,7 +22,7 @@ import { BookOpen, ScanBarcode, Undo2, FileSpreadsheet,
   GraduationCap, Wrench, Wallet, Home, Banknote, Lock, Unlock,
   Mail, UserPlus, Shield, Loader2, Settings2, AlertOctagon, ClipboardCheck,
   Globe, ImagePlus, Star, ZoomIn, Contact, Upload, Download, Search, RotateCcw, Printer, MessageCircle, Gift,
-  BarChart3, Truck, PackagePlus, ArrowLeftRight, TrendingUp, TrendingDown, SlidersHorizontal,
+  BarChart3, Truck, PackagePlus, ArrowLeftRight, Building2, TrendingUp, TrendingDown, SlidersHorizontal,
 } from "lucide-react";
 
 // ─── Firebase Config ───────────────────────────────────────────────
@@ -648,6 +648,7 @@ const NAV_GROUPS = [
   { label: "Catálogo", items: [
     { id: "productos", label: "Productos", Icon: Package },
     { id: "ofertas", label: "Ofertas", Icon: Tag },
+    { id: "proveedores", label: "Proveedores", Icon: Building2 },
     { id: "entradas", label: "Entradas de mercancía", Icon: Truck },
     { id: "inventario", label: "Inventario", Icon: ClipboardCheck },
     { id: "movimientos", label: "Movimientos de stock", Icon: ArrowLeftRight },
@@ -1779,7 +1780,7 @@ function ModalProducto({ open, onClose, producto, categorias, productos = [], on
           {duplicado && <p className="text-xs text-[#E2685C] mt-1">Este código ya lo tiene «{duplicado.nombre}». Cada código solo puede estar en un producto.</p>}
         </Field>
         <Field label="Proveedor (opcional)">
-          <input className={inputCls} value={form.proveedor} onChange={(e) => setForm({ ...form, proveedor: e.target.value })} />
+          <input list="lista-proveedores-todos" className={inputCls} value={form.proveedor} onChange={(e) => setForm({ ...form, proveedor: e.target.value })} />
         </Field>
         <Field label="Color (opcional)">
           <input list="lista-colores" className={inputCls} placeholder="Ej.: Negro, Blanco, Azul marino" value={form.color || ""} onChange={(e) => setForm({ ...form, color: e.target.value })} />
@@ -6410,6 +6411,234 @@ function RecuentoInventario({ inv, productos, categorias, esSuper, currentUser, 
 // ════════════════════════════════════════════════════════════════════
 const COL_ENTRADAS = "proshop_entradas";
 
+// ════════════════════════════════════════════════════════════════════
+// PROVEEDORES — colección clubes/{club}/proshop_proveedores
+// Ficha con datos de la empresa, comercial, pedidos y condiciones.
+// Los productos y entradas se enlazan por el nombre del proveedor.
+// ════════════════════════════════════════════════════════════════════
+const COL_PROVEEDORES = "proshop_proveedores";
+const PROV_VACIO = {
+  nombre: "", razonSocial: "", cif: "", marcas: "", telefono: "", email: "", web: "", direccion: "",
+  comercialNombre: "", comercialTelefono: "", comercialEmail: "",
+  emailPedidos: "", telefonoPedidos: "", numeroCliente: "", portalWeb: "", usuarioPortal: "",
+  formaPago: "", pedidoMinimo: "", portes: "", plazoEntrega: "", notas: "", activo: true,
+};
+const mismoProveedor = (a, b) => !!normTxt(a) && normTxt(a) === normTxt(b);
+const urlWeb = (u) => (!u ? "" : /^https?:\/\//i.test(u) ? u : "https://" + u);
+const telLink = (t) => "tel:" + String(t || "").replace(/[^\d+]/g, "");
+// Teléfono y email pulsables.
+function Contacto({ tel, email, web }) {
+  return (
+    <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-sm">
+      {tel && <a className="text-[#2563EB] hover:underline" href={telLink(tel)} onClick={(e) => e.stopPropagation()}>📞 {tel}</a>}
+      {email && <a className="text-[#2563EB] hover:underline break-all" href={"mailto:" + email} onClick={(e) => e.stopPropagation()}>✉️ {email}</a>}
+      {web && <a className="text-[#2563EB] hover:underline break-all" href={urlWeb(web)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>🌐 {web}</a>}
+    </span>
+  );
+}
+
+function ModalProveedor({ open, onClose, proveedor, nombreInicial = "", proveedores, productos, entradas, esSuper }) {
+  const [f, setF] = useState(PROV_VACIO);
+  const [editando, setEditando] = useState(false);
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setF(proveedor ? { ...PROV_VACIO, ...proveedor } : { ...PROV_VACIO, nombre: nombreInicial });
+    setEditando(!proveedor); setGuardando(false);
+  }, [open, proveedor?.id]);
+  if (!open) return null;
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const prods = productos.datos.filter((p) => mismoProveedor(p.proveedor, proveedor?.nombre || f.nombre));
+  const ents = entradas.datos.filter((e) => !e.anulada && mismoProveedor(e.proveedor, proveedor?.nombre || f.nombre)).sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
+  async function guardar() {
+    const nombre = f.nombre.trim();
+    if (!nombre) { alert("El proveedor necesita un nombre."); return; }
+    if (proveedores.datos.some((x) => x.id !== proveedor?.id && mismoProveedor(x.nombre, nombre))) { alert(`Ya hay un proveedor llamado «${nombre}».`); return; }
+    setGuardando(true);
+    try {
+      const data = Object.fromEntries(Object.entries({ ...PROV_VACIO, ...f }).map(([k, v]) => [k, typeof v === "string" ? v.trim() : v]));
+      delete data.id; delete data.creadoEn;
+      if (proveedor) {
+        await actualizarDoc(COL_PROVEEDORES, proveedor.id, { ...data, actualizadoEn: serverTimestamp() });
+        // Si cambia el nombre, se ofrece cambiarlo también en sus productos.
+        const antiguos = productos.datos.filter((p) => mismoProveedor(p.proveedor, proveedor.nombre));
+        if (!mismoProveedor(proveedor.nombre, nombre) && antiguos.length && confirm(`¿Cambiar también el proveedor en sus ${antiguos.length} productos («${proveedor.nombre}» → «${nombre}»)?`))
+          for (const p of antiguos) await actualizarDoc("proshop_productos", p.id, { proveedor: nombre });
+      } else await crearDoc(COL_PROVEEDORES, data);
+      if (proveedor) { setEditando(false); setGuardando(false); } else onClose();
+    } catch (e) { alert("No se pudo guardar el proveedor. Revisa la conexión.\n" + (e?.message || e)); setGuardando(false); }
+  }
+  async function borrar() {
+    if (!confirm(`¿Eliminar la ficha de «${proveedor.nombre}»?\n\nSus productos y entradas no se tocan.`)) return;
+    try { await borrarDoc(COL_PROVEEDORES, proveedor.id); onClose(); } catch (e) { alert("No se pudo eliminar.\n" + (e?.message || e)); }
+  }
+  const campo = (k, label, extra = {}) => <Field label={label}><input className={inputCls} value={f[k] || ""} onChange={set(k)} {...extra} /></Field>;
+  const dato = (label, valor) => valor ? <div className="mb-2"><p className="text-xs text-[#6B7280]">{label}</p><p className="text-sm text-[#111827] whitespace-pre-wrap">{valor}</p></div> : null;
+  const seccion = (t) => <p className="text-[13px] font-semibold uppercase tracking-wider text-[#2563EB] mt-4 mb-2">{t}</p>;
+
+  return (
+    <Modal open onClose={onClose} title={proveedor ? (editando ? "Editar proveedor" : proveedor.nombre) : "Nuevo proveedor"} wide>
+      {editando ? (
+        <>
+          {seccion("Empresa")}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+            {campo("nombre", "Nombre *", { autoFocus: true, placeholder: "Ej.: Titleist" })}
+            {campo("razonSocial", "Razón social")}
+            {campo("cif", "CIF")}
+            {campo("marcas", "Marcas que trabaja", { placeholder: "Titleist, FootJoy…" })}
+            {campo("telefono", "Teléfono general", { inputMode: "tel" })}
+            {campo("email", "Email general", { type: "email" })}
+            {campo("web", "Web")}
+            {campo("direccion", "Dirección")}
+          </div>
+          {seccion("Comercial")}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-3">
+            {campo("comercialNombre", "Nombre")}
+            {campo("comercialTelefono", "Móvil", { inputMode: "tel" })}
+            {campo("comercialEmail", "Email", { type: "email" })}
+          </div>
+          {seccion("Pedidos")}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+            {campo("emailPedidos", "Email de pedidos", { type: "email" })}
+            {campo("telefonoPedidos", "Teléfono de pedidos / atención al cliente", { inputMode: "tel" })}
+            {campo("numeroCliente", "Nuestro nº de cliente")}
+            {campo("portalWeb", "Web de pedidos (B2B)")}
+            {campo("usuarioPortal", "Usuario de la web de pedidos", { placeholder: "No pongas aquí la contraseña" })}
+          </div>
+          {seccion("Condiciones")}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+            {campo("formaPago", "Forma de pago", { placeholder: "Ej.: Recibo a 60 días" })}
+            {campo("pedidoMinimo", "Pedido mínimo", { placeholder: "Ej.: 300 €" })}
+            {campo("portes", "Portes", { placeholder: "Ej.: Gratis desde 500 €" })}
+            {campo("plazoEntrega", "Plazo de entrega", { placeholder: "Ej.: 48-72 h" })}
+          </div>
+          <Field label="Notas"><textarea rows={3} className={inputCls} value={f.notas || ""} onChange={set("notas")} placeholder="Campañas, descuentos pactados, temporada de pedidos…" /></Field>
+          <label className="flex items-center gap-2 text-sm text-[#111827] mb-4"><input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={f.activo !== false} onChange={(e) => setF({ ...f, activo: e.target.checked })} /> Proveedor activo</label>
+          <div className="flex gap-2 flex-wrap">
+            <BotonPrimario onClick={guardar} disabled={guardando}>{guardando ? "Guardando…" : "Guardar proveedor"}</BotonPrimario>
+            {proveedor && <BotonSecundario onClick={() => { setF({ ...PROV_VACIO, ...proveedor }); setEditando(false); }}>Cancelar</BotonSecundario>}
+          </div>
+        </>
+      ) : (
+        <>
+          {proveedor.activo === false && <Badge tone="neutral">Inactivo</Badge>}
+          {seccion("Empresa")}
+          {dato("Razón social", [proveedor.razonSocial, proveedor.cif && "CIF " + proveedor.cif].filter(Boolean).join(" · "))}
+          {dato("Marcas", proveedor.marcas)}
+          {dato("Dirección", proveedor.direccion)}
+          <Contacto tel={proveedor.telefono} email={proveedor.email} web={proveedor.web} />
+          {(proveedor.comercialNombre || proveedor.comercialTelefono || proveedor.comercialEmail) && <>
+            {seccion("Comercial")}
+            {proveedor.comercialNombre && <p className="text-sm font-medium text-[#111827] mb-1">{proveedor.comercialNombre}</p>}
+            <Contacto tel={proveedor.comercialTelefono} email={proveedor.comercialEmail} />
+          </>}
+          {(proveedor.emailPedidos || proveedor.telefonoPedidos || proveedor.numeroCliente || proveedor.portalWeb) && <>
+            {seccion("Pedidos")}
+            {dato("Nuestro nº de cliente", proveedor.numeroCliente)}
+            <Contacto tel={proveedor.telefonoPedidos} email={proveedor.emailPedidos} web={proveedor.portalWeb} />
+            {proveedor.usuarioPortal && <p className="text-xs text-[#4B5563] mt-1">Usuario web de pedidos: {proveedor.usuarioPortal}</p>}
+          </>}
+          {(proveedor.formaPago || proveedor.pedidoMinimo || proveedor.portes || proveedor.plazoEntrega) && <>
+            {seccion("Condiciones")}
+            <div className="grid grid-cols-2 gap-x-3">
+              {dato("Forma de pago", proveedor.formaPago)}{dato("Pedido mínimo", proveedor.pedidoMinimo)}
+              {dato("Portes", proveedor.portes)}{dato("Plazo de entrega", proveedor.plazoEntrega)}
+            </div>
+          </>}
+          {proveedor.notas && <>{seccion("Notas")}<p className="text-sm text-[#111827] whitespace-pre-wrap">{proveedor.notas}</p></>}
+          <div className="flex gap-2 flex-wrap mt-4">
+            <BotonSecundario icon={Pencil} onClick={() => setEditando(true)}>Editar</BotonSecundario>
+            {esSuper && <BotonSecundario icon={Trash2} onClick={borrar}>Eliminar</BotonSecundario>}
+          </div>
+        </>
+      )}
+      {proveedor && <>
+        {seccion(`Productos (${prods.length})`)}
+        <div className="max-h-48 overflow-y-auto space-y-1 text-sm">
+          {prods.map((p) => (
+            <div key={p.id} className="flex justify-between gap-2 border-b border-[#F0F1F3] last:border-0 py-1">
+              <span className={cx("text-[#111827]", p.activo === false && "opacity-60")}>{p.nombre}</span>
+              <span className={cx("whitespace-nowrap", (p.stockActual ?? 0) <= (p.stockMinimo ?? 0) ? "text-[#92400E] font-medium" : "text-[#4B5563]")}>stock {p.stockActual ?? 0}</span>
+            </div>
+          ))}
+          {prods.length === 0 && <p className="text-xs text-[#6B7280]">Ningún producto tiene este proveedor en su ficha.</p>}
+        </div>
+        {seccion(`Últimas entradas de mercancía (${ents.length})`)}
+        <div className="max-h-40 overflow-y-auto space-y-1 text-sm">
+          {ents.slice(0, 15).map((e) => (
+            <div key={e.id} className="flex justify-between gap-2 border-b border-[#F0F1F3] last:border-0 py-1">
+              <span className="text-[#111827]">{fechaInv(e.fecha)}{e.albaran ? " · albarán " + e.albaran : ""}</span>
+              <span className="text-[#4B5563] whitespace-nowrap">{e.unidades ?? 0} uds{e.totalCoste != null ? " · " + euros(e.totalCoste) : ""}</span>
+            </div>
+          ))}
+          {ents.length === 0 && <p className="text-xs text-[#6B7280]">Sin entradas registradas.</p>}
+        </div>
+      </>}
+    </Modal>
+  );
+}
+
+function Proveedores({ proveedores, productos, entradas, userRole }) {
+  const esSuper = userRole === "superadmin";
+  const [busca, setBusca] = useState("");
+  const [verInactivos, setVerInactivos] = useState(false);
+  const [abiertoId, setAbiertoId] = useState(null); // id | "nuevo"
+  const [nombreNuevo, setNombreNuevo] = useState("");
+  const abierto = abiertoId && abiertoId !== "nuevo" ? proveedores.datos.find((p) => p.id === abiertoId) : null;
+  const palabras = normTxt(busca).split(/\s+/).filter(Boolean);
+  const lista = proveedores.datos
+    .filter((p) => verInactivos || p.activo !== false)
+    .filter((p) => !palabras.length || palabras.every((w) => normTxt([p.nombre, p.razonSocial, p.marcas, p.comercialNombre, p.cif, p.notas].join(" ")).includes(w)))
+    .sort((a, b) => (a.nombre || "").localeCompare(b.nombre || "", "es"));
+  // Nombres de proveedor que salen en productos o entradas pero aún no tienen ficha.
+  const sinFicha = [...new Set([...productos.datos.map((p) => (p.proveedor || "").trim()), ...entradas.datos.map((e) => (e.proveedor || "").trim())].filter(Boolean))]
+    .filter((n) => !proveedores.datos.some((p) => mismoProveedor(p.nombre, n)))
+    .sort((a, b) => a.localeCompare(b, "es"));
+  const nProd = (n) => productos.datos.filter((p) => mismoProveedor(p.proveedor, n)).length;
+  const nuevo = (nombre = "") => { setNombreNuevo(nombre); setAbiertoId("nuevo"); };
+  return (
+    <div>
+      <Cabecera titulo="Proveedores" subtitulo="Datos de contacto, comercial, pedidos y condiciones de cada proveedor.">
+        <BotonPrimario onClick={() => nuevo()}>Nuevo proveedor</BotonPrimario>
+      </Cabecera>
+      <div className="flex flex-wrap items-center gap-3 mb-4">
+        <div className="relative flex-1 min-w-[220px]">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+          <input className={cx(inputCls, "pl-9")} placeholder="Buscar por nombre, marca, comercial…" value={busca} onChange={(e) => setBusca(e.target.value)} />
+        </div>
+        <label className="flex items-center gap-2 text-sm text-[#4B5563]"><input type="checkbox" className="w-4 h-4 accent-[#2563EB]" checked={verInactivos} onChange={(e) => setVerInactivos(e.target.checked)} /> Ver inactivos</label>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {lista.map((p) => (
+          <Tarjeta key={p.id} className={cx("p-5 cursor-pointer", p.activo === false && "opacity-60")} onClick={() => setAbiertoId(p.id)}>
+            <div className="flex items-start justify-between gap-2 mb-1">
+              <p className="font-semibold text-[#111827]">{p.nombre}</p>
+              <Badge>{nProd(p.nombre)} productos</Badge>
+            </div>
+            {p.marcas && <p className="text-xs text-[#4B5563] mb-2">{p.marcas}</p>}
+            {(p.comercialNombre || p.comercialTelefono || p.comercialEmail)
+              ? <><p className="text-sm text-[#111827] mb-0.5">👤 {p.comercialNombre || "Comercial"}</p><Contacto tel={p.comercialTelefono} email={p.comercialEmail} /></>
+              : <Contacto tel={p.telefono} email={p.email} />}
+            {(p.emailPedidos || p.telefonoPedidos) && <div className="mt-2 pt-2 border-t border-[#F0F1F3]"><p className="text-xs text-[#6B7280] mb-0.5">Pedidos</p><Contacto tel={p.telefonoPedidos} email={p.emailPedidos} /></div>}
+          </Tarjeta>
+        ))}
+        {lista.length === 0 && <Tarjeta className="p-8 text-center text-sm text-[#4B5563] md:col-span-2 xl:col-span-3">{proveedores.cargando ? "Cargando…" : proveedores.datos.length ? "Ningún proveedor coincide con la búsqueda." : "Todavía no hay proveedores. Crea el primero con «Nuevo proveedor»."}</Tarjeta>}
+      </div>
+      {sinFicha.length > 0 && !busca && (
+        <Tarjeta className="p-5 mt-6">
+          <p className="text-sm font-semibold text-[#111827] mb-1">Proveedores sin ficha ({sinFicha.length})</p>
+          <p className="text-xs text-[#4B5563] mb-3">Aparecen en productos o entradas de mercancía. Pulsa uno para crear su ficha.</p>
+          <div className="flex flex-wrap gap-2">
+            {sinFicha.map((n) => <button key={n} onClick={() => nuevo(n)} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-sm border border-[#E5E7EB] bg-white hover:bg-[#EFF3FE] hover:border-[#2563EB] text-[#111827]"><Plus size={13} /> {n}</button>)}
+          </div>
+        </Tarjeta>
+      )}
+      <ModalProveedor open={!!abiertoId && (abiertoId === "nuevo" || !!abierto)} onClose={() => setAbiertoId(null)} proveedor={abierto} nombreInicial={nombreNuevo}
+        proveedores={proveedores} productos={productos} entradas={entradas} esSuper={esSuper} />
+    </div>
+  );
+}
+
 function ModalEntrada({ open, onClose, productos, empleados }) {
   const [fecha, setFecha] = useState(fechaId());
   const [proveedor, setProveedor] = useState("");
@@ -6428,7 +6657,6 @@ function ModalEntrada({ open, onClose, productos, empleados }) {
   }, [open]);
   if (!open) return null;
   const lista = productos.datos;
-  const proveedores = [...new Set(lista.map((p) => (p.proveedor || "").trim()).filter(Boolean))].sort();
   const t = normTxt(busca);
   const sugerencias = t ? lista.filter((p) => normTxt(p.nombre).includes(t) || normCodigo(p.codigoBarras).includes(normCodigo(busca))).slice(0, 8) : [];
   function añadir(p) {
@@ -6473,8 +6701,7 @@ function ModalEntrada({ open, onClose, productos, empleados }) {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4">
         <Field label="Fecha de llegada"><input type="date" className={inputCls} value={fecha} onChange={(e) => setFecha(e.target.value)} /></Field>
         <Field label="Proveedor *">
-          <input list="lista-proveedores" className={inputCls} value={proveedor} onChange={(e) => setProveedor(e.target.value)} placeholder="Ej.: Titleist" />
-          <datalist id="lista-proveedores">{proveedores.map((p) => <option key={p} value={p} />)}</datalist>
+          <input list="lista-proveedores-todos" className={inputCls} value={proveedor} onChange={(e) => setProveedor(e.target.value)} placeholder="Ej.: Titleist" />
         </Field>
         <Field label="Nº albarán o factura"><input className={inputCls} value={albaran} onChange={(e) => setAlbaran(e.target.value)} /></Field>
       </div>
@@ -6896,6 +7123,8 @@ function AppProshop({ currentUser, userRole }) {
   const clientes = useClientes();
   const bonos = useColeccion(COL_BONOS, "creadoEn", "desc");
   const entradas = useColeccion(COL_ENTRADAS, "creadoEn", "desc");
+  const proveedores = useColeccion(COL_PROVEEDORES, "nombre", "asc");
+  const nombresProveedores = useMemo(() => [...new Set([...proveedores.datos.filter((p) => p.activo !== false).map((p) => p.nombre), ...productos.datos.map((p) => p.proveedor)].map((n) => (n || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es")), [proveedores.datos, productos.datos]);
   useInventariosAuto(productos, inventarios, programasInv);
 
   useSemillas(empleados, categorias);
@@ -6904,7 +7133,7 @@ function AppProshop({ currentUser, userRole }) {
     panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas", pendientes: "Pendientes de pago",
     fichajes: "Fichajes", productos: "Productos", ofertas: "Ofertas", equipo: "Equipo",
     ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", clientes: "Clientes", bonos: "Bonos regalo", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
-    entradas: "Entradas de mercancía", informes: "Informes", movimientos: "Movimientos de stock",
+    entradas: "Entradas de mercancía", informes: "Informes", movimientos: "Movimientos de stock", proveedores: "Proveedores",
   };
 
   return (
@@ -6939,6 +7168,8 @@ function AppProshop({ currentUser, userRole }) {
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
           {vista === "productos" && <Productos productos={productos} categorias={categorias} />}
           {vista === "movimientos" && <MovimientosStock productos={productos} empleados={empleados} />}
+          {vista === "proveedores" && <Proveedores proveedores={proveedores} productos={productos} entradas={entradas} userRole={userRole} />}
+          <datalist id="lista-proveedores-todos">{nombresProveedores.map((n) => <option key={n} value={n} />)}</datalist>
           {vista === "ofertas" && <Ofertas ofertas={ofertas} productos={productos} categorias={categorias} />}
           {vista === "inventario" && <Inventarios productos={productos} categorias={categorias} inventarios={inventarios} programas={programasInv} userRole={userRole} currentUser={currentUser} />}
           {vista === "entradas" && <EntradasMercancia entradas={entradas} productos={productos} empleados={empleados} esSuper={userRole === "superadmin"} />}
