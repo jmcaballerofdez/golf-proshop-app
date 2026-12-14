@@ -92,6 +92,14 @@ service cloud.firestore {
       allow read, write: if request.auth != null
         && request.auth.token.email == "jmcaballerofdez@gmail.com";
     }
+    // — Pedidos de la tienda online (shopgolf.eu) —
+    // Los crea y marca como pagados el servidor (Cloud Functions + Redsys),
+    // que no pasa por estas reglas. Desde el Proshop solo el superadmin los
+    // ve y cambia el estado de envío. Nadie los crea ni borra desde las apps.
+    match /tienda_pedidos/{pedidoId} {
+      allow read, update: if isSuperAdmin();
+      allow create, delete: if false;
+    }
     // — Colecciones de Academia — requieren sesión Y pertenecer al club —
     match /academia/{docId} {
       allow read, write: if isSuperAdmin() || miClub();
