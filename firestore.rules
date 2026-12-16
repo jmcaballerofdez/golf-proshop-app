@@ -436,6 +436,11 @@ service cloud.firestore {
         allow read, write: if isSuperAdmin();
       }
 
+      // Mi jornada: fichajes, vacaciones y horas del superadmin (compartido entre todas las apps).
+      match /jornada_superadmin/{docId} {
+        allow read, write: if isSuperAdmin();
+      }
+
       // Cualquier otra coleccion del club: DENEGADA (no hay regla general).
     }
   }

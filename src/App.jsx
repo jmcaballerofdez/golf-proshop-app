@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { MiJornadaVista } from "./miJornada.jsx";
 import JsBarcode from "jsbarcode";
 import { createPortal } from "react-dom";
 import { initializeApp, deleteApp } from "firebase/app";
@@ -633,7 +634,7 @@ function ModuloDesactivado({ email }) {
 // SIDEBAR
 // ════════════════════════════════════════════════════════════════════
 const NAV_GROUPS = [
-  { label: "Principal", items: [{ id: "panel", label: "Panel", Icon: LayoutDashboard }, { id: "mi_agenda", label: "Mi agenda", Icon: Calendar, soloSuper: true }, { id: "mi_tareas", label: "Mis tareas", Icon: ClipboardCheck, soloSuper: true }, { id: "diario", label: "Diario", Icon: BookOpen, soloSuper: true }] },
+  { label: "Principal", items: [{ id: "panel", label: "Panel", Icon: LayoutDashboard }, { id: "mi_agenda", label: "Mi agenda", Icon: Calendar, soloSuper: true }, { id: "mi_tareas", label: "Mis tareas", Icon: ClipboardCheck, soloSuper: true }, { id: "mi_jornada", label: "Mi jornada", Icon: Clock, soloSuper: true }, { id: "diario", label: "Diario", Icon: BookOpen, soloSuper: true }] },
   { label: "Operativa", items: [
     { id: "ventas", label: "Ventas (TPV)", Icon: ShoppingCart },
     { id: "clases", label: "Clases", Icon: GraduationCap },
@@ -7772,7 +7773,7 @@ function AppProshop({ currentUser, userRole }) {
   const titulos = {
     panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas", pendientes: "Pendientes de pago",
     fichajes: "Fichajes", productos: "Productos", ofertas: "Ofertas", equipo: "Equipo",
-    ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", clientes: "Clientes", bonos: "Bonos regalo", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
+    ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", clientes: "Clientes", bonos: "Bonos regalo", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", mi_jornada: "Mi jornada", diario: "Diario",
     entradas: "Entradas de mercancía", informes: "Informes", clases: "Clases", movimientos: "Movimientos de stock", proveedores: "Proveedores",
   };
 
@@ -7797,6 +7798,7 @@ function AppProshop({ currentUser, userRole }) {
           )}
           {vista === "mi_agenda" && userRole === "superadmin" && <MiAgendaVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "mi_tareas" && userRole === "superadmin" && <MisTareasVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
+          {vista === "mi_jornada" && userRole === "superadmin" && <MiJornadaVista db={db} app="Proshop" />}
           {vista === "diario" && userRole === "superadmin" && <DiarioVista db={db} F={MI_AGENDA_F} area="Proshop" ink="#1f2a33" soft="#5C6C62" />}
           {vista === "clases" && <Clases academia={academia} tipos={tiposClase} userRole={userRole} currentUser={currentUser} empleados={empleados} />}
           {vista === "ventas" && <TPV productos={productos} categorias={categorias} empleados={empleados} clientes={clientes} ofertas={ofertas} bonos={bonos} ventaPendiente={pendienteTPV} onPendienteCargada={() => setPendienteTPV(null)} />}
