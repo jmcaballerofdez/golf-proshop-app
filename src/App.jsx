@@ -4702,6 +4702,126 @@ function Clientes({ clientes, ventas, userRole }) {
 // solo se cambia el estado de envío; al marcar "enviado" o "listo para
 // recoger" el cliente recibe un email automático.
 // ════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════════════════════
+// ALBARANES DE PEDIDOS WEB
+//  · Cada pedido web pagado genera un albarán (A2026-0001) con los datos
+//    de cada artículo: marca, código de barras, proveedor, talla, cantidad…
+//  · El stock ya se descuenta al cobrar (servidor); el albarán lo deja
+//    anotado ("stockDescontado") para no descontarlo dos veces.
+//  · Automático: lo crea el servidor al cobrar. Manual: botón en el pedido.
+//  · De cada albarán se puede crear la venta (ticket) del Proshop, marcar
+//    como recibido lo pedido al proveedor (entra al stock) o anularlo.
+// ════════════════════════════════════════════════════════════════════
+function htmlAlbaran(a, f) {
+  const d = a.creadoEn?.toDate ? a.creadoEn.toDate() : new Date();
+  const c = a.cliente || {};
+  const filas = (a.lineas || []).map((l) => `<tr><td>${escH(l.codigo || "—")}</td><td><b>${escH(l.nombre)}</b>${l.marca ? `<br><span class="g">${escH(l.marca)}</span>` : ""}${l.talla ? `<br><span class="g">Talla: ${escH(l.talla)}</span>` : ""}${l.proveedor ? `<br><span class="g">Proveedor: ${escH(l.proveedor)}</span>` : ""}</td><td class="n">${l.cantidad}</td><td class="n">${eurH(l.precio)}</td><td class="n">${eurH(l.total)}</td><td class="c">${l.enStock ? "En stock" : (l.recibido ? "Recibido" : "☐ Pedir")}</td></tr>`).join("");
+  const envioFila = a.envio > 0 ? `<tr><td></td><td>Gastos de envío</td><td class="n">1</td><td class="n">${eurH(a.envio)}</td><td class="n">${eurH(a.envio)}</td><td></td></tr>` : "";
+  const direccion = a.entrega === "recogida" ? "Recoge en Golf Ciudad Real" : `${escH(c.direccion)}<br>${escH([c.cp, c.ciudad].filter(Boolean).join(" "))}<br>${escH(c.provincia)}`;
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Albarán ${escH(a.numero)}</title><style>
+  @page{size:A4;margin:14mm}body{font-family:"Helvetica Neue",Arial,sans-serif;color:#111827;font-size:12px;margin:0;padding:26px}
+  .top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #2563EB;padding-bottom:12px}
+  .marca{font-size:22px;font-weight:800}.marca small{display:block;font-size:10px;letter-spacing:3px;color:#6B7280;font-weight:600;text-transform:uppercase;margin-top:2px}
+  .doc{text-align:right}.doc h1{margin:0;font-size:24px;letter-spacing:4px;color:#2563EB}.doc p{margin:3px 0;color:#4B5563}
+  .partes{display:flex;gap:16px;margin:18px 0}.caja{flex:1;border:1px solid #DCE4EE;border-radius:10px;padding:11px 13px;line-height:1.5}.caja h3{margin:0 0 6px;font-size:10px;letter-spacing:2px;color:#6B7280;text-transform:uppercase}
+  table{width:100%;border-collapse:collapse}th{background:#111827;color:#fff;font-size:10.5px;text-align:left;padding:7px 8px;font-weight:600}td{padding:8px;border-bottom:1px solid #E6ECF3;vertical-align:top}.n{text-align:right;white-space:nowrap}.c{text-align:center;white-space:nowrap}.g{color:#6B7280;font-size:11px}
+  .tot{display:flex;justify-content:flex-end;margin-top:12px}.tot div{font-size:16px;font-weight:800;color:#2563EB;border-top:2px solid #111827;padding-top:6px;min-width:220px;text-align:right}
+  .nota{margin-top:14px;padding:9px 12px;background:#FBF3E1;border-radius:8px;color:#7A5A1C}.firmas{display:flex;gap:30px;margin-top:46px}.firmas div{flex:1;border-top:1px solid #111827;padding-top:5px;font-size:11px;color:#4B5563}
+  .btn{position:fixed;top:12px;right:12px;padding:8px 14px;background:#2563EB;color:#fff;border:0;border-radius:6px}@media print{.btn{display:none}body{padding:0}}</style></head><body>
+  <button class="btn" onclick="print()">Imprimir / Guardar PDF</button>
+  <div class="top"><div class="marca">${escH(f.nombreComercial)}<small>Proshop · ShopGolf</small></div>
+  <div class="doc"><h1>ALBARÁN</h1><p>Nº <b>${escH(a.numero)}</b>${a.modo === "pruebas" ? " · PRUEBA" : ""}</p><p>Fecha: ${d.toLocaleDateString("es-ES")}</p><p>Pedido web: <b>${escH(a.pedido)}</b></p></div></div>
+  <div class="partes"><div class="caja"><h3>Emisor</h3>${emisorHTML(f)}</div>
+  <div class="caja"><h3>Cliente</h3><b>${escH(c.nombre)}</b><br>${escH(c.email)}<br>${escH(c.telefono)}</div>
+  <div class="caja"><h3>Entrega · ${a.entrega === "recogida" ? "Recogida" : "Envío a domicilio"}</h3>${direccion}${a.plazo ? `<br><span class="g">Plazo: ${escH(a.plazo)}</span>` : ""}</div></div>
+  <table><thead><tr><th>Código</th><th>Artículo</th><th class="n">Cant.</th><th class="n">Precio</th><th class="n">Importe</th><th class="c">Estado</th></tr></thead><tbody>${filas}${envioFila}</tbody></table>
+  <div class="tot"><div>TOTAL (IVA incl.) ${eurH(a.total)}</div></div>
+  ${c.notas ? `<div class="nota"><b>Notas del cliente:</b> ${escH(c.notas)}</div>` : ""}
+  <div class="firmas"><div>Preparado por</div><div>Recibí conforme (cliente)</div></div></body></html>`;
+}
+async function siguienteNumeroAlbaran(serie) {
+  const anio = new Date().getFullYear();
+  const ref = contadorRef(serie, anio);
+  const n = await runTransaction(db, async (tx) => {
+    const s = await tx.get(ref);
+    const sig = (s.exists() ? Number(s.data().ultimo) || 0 : 0) + 1;
+    tx.set(ref, { ultimo: sig, serie, anio, actualizadoEn: serverTimestamp() }, { merge: true });
+    return sig;
+  });
+  return `${serie}${anio}-${String(n).padStart(4, "0")}`;
+}
+async function lineasAlbaranDePedido(ped) {
+  const lineas = [];
+  for (const l of ped.lineas || []) {
+    const s = await getDoc(docClub("proshop_productos", l.productoId));
+    const pr = s.exists() ? s.data() : {};
+    lineas.push({ productoId: l.productoId, nombre: l.nombre, marca: pr.web?.marca || pr.marca || "", codigo: pr.codigoBarras || "", proveedor: pr.proveedor || "", talla: l.talla || "", cantidad: l.cantidad, precio: l.precio, porcentajeIVA: l.porcentajeIVA, total: l.total, enStock: !!l.enStock, recibido: !!l.enStock });
+  }
+  return lineas;
+}
+// Manual: crea el albarán de un pedido ya pagado (el stock ya se descontó al cobrar)
+async function crearAlbaranManual(ped) {
+  const lineas = await lineasAlbaranDePedido(ped);
+  const numero = await siguienteNumeroAlbaran(ped.modo === "real" ? "A" : "AP");
+  await setDoc(docClub("proshop_albaranes", numero), {
+    numero, estado: "emitido", origen: "web", automatico: false, pedido: ped.numero, modo: ped.modo || "pruebas", metodo: ped.metodo, entrega: ped.entrega, plazo: ped.plazo || "",
+    cliente: ped.cliente || {}, lineas, subtotal: ped.subtotal || 0, envio: ped.envio || 0, total: ped.total || 0, stockDescontado: true, ventaNumero: null, creadoEn: serverTimestamp(),
+  });
+  await updateDoc(doc(db, "tienda_pedidos", ped.id), { albaranNumero: numero });
+  return numero;
+}
+// Crea la venta (factura simplificada) del Proshop a partir del albarán. No toca el stock.
+async function crearVentaDeAlbaran(alb, ped) {
+  const items = (alb.lineas || []).map((l) => {
+    const base = Math.round((l.total / (1 + (l.porcentajeIVA || 0) / 100)) * 100) / 100;
+    return { productoId: l.productoId, nombre: l.nombre, cantidad: l.cantidad, precioUnitarioSinIVA: Math.round((base / l.cantidad) * 100) / 100, porcentajeIVA: l.porcentajeIVA, baseImponible: base, cuotaIVA: Math.round((l.total - base) * 100) / 100, subtotal: l.total };
+  });
+  if (alb.envio > 0) {
+    const base = Math.round((alb.envio / 1.21) * 100) / 100;
+    items.push({ productoId: "envio", nombre: "Gastos de envío", cantidad: 1, precioUnitarioSinIVA: base, porcentajeIVA: 21, baseImponible: base, cuotaIVA: Math.round((alb.envio - base) * 100) / 100, subtotal: alb.envio });
+  }
+  const numeroTicket = await siguienteNumeroDoc("ticket");
+  await crearDoc("proshop_ventas", {
+    numeroTicket, tipoDoc: "factura_simplificada", empleadoId: "web", empleadoNombre: "Tienda online",
+    metodoPago: `Web · ${alb.metodo === "bizum" ? "Bizum" : "Tarjeta"}`, origen: "web", pedidoWeb: alb.pedido, albaran: alb.numero,
+    baseImponibleTotal: Math.round(items.reduce((s, x) => s + x.baseImponible, 0) * 100) / 100, cuotaIVATotal: Math.round(items.reduce((s, x) => s + x.cuotaIVA, 0) * 100) / 100,
+    total: alb.total, items,
+  });
+  await actualizarDoc("proshop_albaranes", alb.id, { ventaNumero: numeroTicket });
+  if (ped) await updateDoc(doc(db, "tienda_pedidos", ped.id), { ventaNumero: numeroTicket });
+  return numeroTicket;
+}
+// Lo pedido al proveedor ya ha llegado: entra al stock y se marca en el albarán
+async function recibirLineaAlbaran(alb, i) {
+  const l = alb.lineas[i];
+  await actualizarDoc("proshop_productos", l.productoId, { stockActual: increment(l.cantidad) });
+  await crearDoc("proshop_movimientosStock", { productoId: l.productoId, tipo: "entrada_proveedor", cantidad: l.cantidad, motivo: `Recibido para albarán ${alb.numero}` });
+  const lineas = alb.lineas.map((x, j) => (j === i ? { ...x, recibido: true, recibidoEn: new Date().toISOString().slice(0, 10) } : x));
+  await actualizarDoc("proshop_albaranes", alb.id, { lineas });
+}
+// Anular: el pedido se cancela o se devuelve; el stock vuelve al Proshop
+async function anularAlbaran(alb, ped) {
+  if (alb.stockDescontado) {
+    for (const l of alb.lineas || []) {
+      await actualizarDoc("proshop_productos", l.productoId, { stockActual: increment(l.cantidad) });
+      await crearDoc("proshop_movimientosStock", { productoId: l.productoId, tipo: "anulacion_albaran", cantidad: l.cantidad, motivo: `Anulado albarán ${alb.numero}` });
+    }
+  }
+  await actualizarDoc("proshop_albaranes", alb.id, { estado: "anulado", stockDescontado: false, anuladoEn: serverTimestamp() });
+  if (ped) await updateDoc(doc(db, "tienda_pedidos", ped.id), { albaranNumero: null });
+}
+// Interruptor: crear la venta (ticket) automáticamente al cobrar un pedido web real
+function AjusteAutoVenta() {
+  const [auto, setAuto] = useState(true);
+  useEffect(() => onSnapshot(docClub("proshop_config", "web"), (s) => setAuto(s.exists() ? s.data().autoVenta !== false : true), () => {}), []);
+  return (
+    <label className="flex items-center gap-3 mb-6 p-4 rounded-xl border border-[#E5E7EB] bg-white text-sm cursor-pointer">
+      <input type="checkbox" checked={auto} onChange={(e) => setDoc(docClub("proshop_config", "web"), { autoVenta: e.target.checked }, { merge: true })} />
+      <span><b>Crear la venta (ticket) automáticamente</b> cuando se cobra un pedido web real. El albarán se crea siempre. Los pedidos de prueba nunca crean venta.</span>
+    </label>
+  );
+}
+
 const ESTADOS_ENVIO = {
   por_preparar: { label: "Por preparar", tone: "ambar" },
   pedido_proveedor: { label: "Pedido al proveedor", tone: "dorado" },
@@ -4902,7 +5022,7 @@ function PedidosWeb({ productos, clientes, ofertas, currentUser }) {
   const campanasPed = ofertas?.datos || [];
   async function pagarManual(p) {
     if (!confirm(`¿Te ha llegado el pago de ${euros(p.total)} (${nombreMetodoPedido(p.metodo)})? Se descontará el stock y ${p.cliente?.email ? "el cliente recibirá el email de confirmación" : "(el cliente no tiene email: no se le avisará)"}.`)) return;
-    try { await marcarPedidoManualPagado(p.id); } catch (e) { alert("No se pudo marcar pagado: " + (e?.message || e)); }
+    try { await marcarPedidoManualPagado(p.id); await crearAlbaranManual({ ...p, estado: "pagado" }).catch((e) => alert("Pagado, pero el albarán no se pudo crear: " + e.message)); } catch (e) { alert("No se pudo marcar pagado: " + (e?.message || e)); }
   }
   async function anularManual(p) {
     if (!confirm(`¿Anular el pedido ${p.numero}? No se toca el stock.`)) return;
@@ -4913,6 +5033,8 @@ function PedidosWeb({ productos, clientes, ofertas, currentUser }) {
   const [seguimiento, setSeguimiento] = useState("");
   const [transportista, setTransportista] = useState("");
   const [guardando, setGuardando] = useState(false);
+  const fiscal = useDatosFiscales();
+  const albaranes = useColeccion("proshop_albaranes");
 
   const pagados = pedidos.datos.filter((p) => p.estado === "pagado");
   const filtros = {
@@ -4920,6 +5042,7 @@ function PedidosWeb({ productos, clientes, ofertas, currentUser }) {
     listos: { label: "Enviados / para recoger", f: (p) => p.estado === "pagado" && ["enviado", "listo_recogida"].includes(p.estadoEnvio) },
     entregados: { label: "Entregados", f: (p) => p.estado === "pagado" && p.estadoEnvio === "entregado" },
     todos: { label: "Todos los pagados", f: (p) => p.estado === "pagado" },
+    sinAlbaran: { label: "Sin albarán", f: (p) => p.estado === "pagado" && !p.albaranNumero },
     fallidos: { label: "Sin pagar / fallidos", f: (p) => p.estado !== "pagado" && p.estado !== "anulado" },
     anulados: { label: "Anulados", f: (p) => p.estado === "anulado" },
   };
@@ -4956,6 +5079,7 @@ function PedidosWeb({ productos, clientes, ofertas, currentUser }) {
       <Cabecera titulo="Pedidos web" subtitulo="Pedidos de shopgolf.eu y los que creas tú (WhatsApp, teléfono…).">
         <BotonPrimario icon={Plus} onClick={() => setNuevo(true)}>Nuevo pedido</BotonPrimario>
       </Cabecera>
+      <AjusteAutoVenta />
       <NuevoPedidoManual open={nuevo} onClose={(n) => { setNuevo(false); if (n) { setFiltro("fallidos"); } }} productos={productos} clientes={clientes} campanas={campanasPed} currentUser={currentUser} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
@@ -5068,6 +5192,57 @@ function PedidosWeb({ productos, clientes, ofertas, currentUser }) {
                 <span className="text-xs text-[#4B5563]">Pago previsto: {nombreMetodoPedido(ped.metodo)}</span>
               </div>
             )}
+            {ped.estado === "pagado" && (() => {
+              const alb = albaranes.datos.find((a) => a.pedido === ped.numero && a.estado !== "anulado");
+              const ejecutar = async (fn, okMsg) => { setGuardando(true); try { const r = await fn(); if (okMsg) alert(okMsg(r)); } catch (e) { alert("No se ha podido completar: " + e.message); } setGuardando(false); };
+              return (
+                <div className="border-t border-[#E5E7EB] pt-5 mb-5">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#4B5563] mb-3">Albarán y venta</h3>
+                  {!alb ? (
+                    <div className="flex flex-wrap items-center gap-3">
+                      <BotonPrimario icon={Receipt} disabled={guardando} onClick={() => ejecutar(() => crearAlbaranManual(ped), (n) => `Albarán ${n} creado.`)}>Generar albarán</BotonPrimario>
+                      <span className="text-[#4B5563]">Este pedido no tiene albarán. El stock ya se descontó al cobrar.</span>
+                    </div>
+                  ) : (
+                    <div>
+                      <div className="flex flex-wrap gap-2 mb-3">
+                        <Badge tone="verde">Albarán {alb.numero}</Badge>
+                        <Badge>{alb.automatico ? "Automático" : "Manual"}</Badge>
+                        {alb.modo === "pruebas" && <Badge tone="ambar">PRUEBA</Badge>}
+                        {alb.ventaNumero ? <Badge tone="verde">Venta {alb.ventaNumero}</Badge> : <Badge tone="ambar">Sin venta</Badge>}
+                        <Badge tone="neutral">Stock descontado</Badge>
+                      </div>
+                      <div className="rounded-xl border border-[#E5E7EB] divide-y divide-[#E5E7EB] mb-3">
+                        {(alb.lineas || []).map((l, i) => (
+                          <div key={i} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                            <div>
+                              <span className="text-[#111827] font-medium">{l.cantidad} × {l.nombre}</span>
+                              <div className="text-xs text-[#4B5563] mt-1">{[l.marca, l.talla && `Talla ${l.talla}`, l.codigo && `Cód. ${l.codigo}`, l.proveedor && `Prov. ${l.proveedor}`].filter(Boolean).join(" · ") || "—"}</div>
+                            </div>
+                            {l.recibido ? <Badge tone="verde">{l.enStock ? "En stock" : "Recibido"}</Badge> : (
+                              <BotonSecundario icon={Package} onClick={() => confirm(`¿Ha llegado «${l.nombre}» del proveedor? Entrará ${l.cantidad} ud al stock.`) && ejecutar(() => recibirLineaAlbaran(alb, i))}>Recibido del proveedor (+{l.cantidad} stock)</BotonSecundario>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <BotonPrimario icon={Receipt} onClick={() => abrirDocumento(htmlAlbaran(alb, fiscal))}>Ver / imprimir albarán</BotonPrimario>
+                        {!alb.ventaNumero && (
+                          <BotonSecundario icon={ShoppingCart} onClick={() => {
+                            if (alb.modo === "pruebas") { alert("Es un pedido de prueba: no se crea venta."); return; }
+                            if (confirm(`¿Crear la venta (ticket) del albarán ${alb.numero} por ${euros(alb.total)}? No toca el stock.`)) ejecutar(() => crearVentaDeAlbaran(alb, ped), (n) => `Venta ${n} creada.`);
+                          }}>Crear venta (ticket)</BotonSecundario>
+                        )}
+                        {!alb.ventaNumero && (
+                          <BotonSecundario icon={Trash2} onClick={() => confirm(`¿Anular el albarán ${alb.numero}? El stock de los artículos volverá al Proshop (pedido cancelado o devuelto).`) && ejecutar(() => anularAlbaran(alb, ped))}>Anular y devolver stock</BotonSecundario>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {ped.estado === "pagado" && (
               <div className="border-t border-[#E5E7EB] pt-5">
                 <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#4B5563] mb-3">Cambiar estado</h3>
