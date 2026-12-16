@@ -4825,6 +4825,7 @@ function AjusteAutoVenta() {
 const ESTADOS_ENVIO = {
   por_preparar: { label: "Por preparar", tone: "ambar" },
   pedido_proveedor: { label: "Pedido al proveedor", tone: "dorado" },
+  preparado_envio: { label: "Preparado para envío", tone: "dorado" },
   listo_recogida: { label: "Listo para recoger", tone: "verde" },
   enviado: { label: "Enviado", tone: "verde" },
   entregado: { label: "Entregado", tone: "neutral" },
@@ -5038,7 +5039,7 @@ function PedidosWeb({ productos, clientes, ofertas, currentUser }) {
 
   const pagados = pedidos.datos.filter((p) => p.estado === "pagado");
   const filtros = {
-    pendientes: { label: "Pendientes", f: (p) => p.estado === "pagado" && ["por_preparar", "pedido_proveedor"].includes(p.estadoEnvio || "por_preparar") },
+    pendientes: { label: "Pendientes", f: (p) => p.estado === "pagado" && ["por_preparar", "pedido_proveedor", "preparado_envio"].includes(p.estadoEnvio || "por_preparar") },
     listos: { label: "Enviados / para recoger", f: (p) => p.estado === "pagado" && ["enviado", "listo_recogida"].includes(p.estadoEnvio) },
     entregados: { label: "Entregados", f: (p) => p.estado === "pagado" && p.estadoEnvio === "entregado" },
     todos: { label: "Todos los pagados", f: (p) => p.estado === "pagado" },
@@ -5262,6 +5263,9 @@ function PedidosWeb({ productos, clientes, ofertas, currentUser }) {
                 <div className="flex flex-wrap gap-2">
                   {(ped.lineas || []).some((l) => !l.enStock) && ped.estadoEnvio === "por_preparar" && (
                     <BotonSecundario icon={Package} onClick={() => cambiarEstado("pedido_proveedor")}>Ya lo he pedido al proveedor</BotonSecundario>
+                  )}
+                  {ped.entrega !== "recogida" && (
+                    <BotonSecundario icon={Package} disabled={guardando || ["preparado_envio", "enviado", "entregado"].includes(ped.estadoEnvio)} onClick={() => cambiarEstado("preparado_envio")}>Preparado para envío (avisa al cliente)</BotonSecundario>
                   )}
                   {ped.entrega === "recogida" ? (
                     <BotonPrimario icon={Package} disabled={guardando || ped.estadoEnvio === "listo_recogida"} onClick={() => cambiarEstado("listo_recogida")}>Listo para recoger (avisa al cliente)</BotonPrimario>
