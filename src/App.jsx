@@ -636,6 +636,7 @@ const NAV_GROUPS = [
   { label: "Principal", items: [{ id: "panel", label: "Panel", Icon: LayoutDashboard }, { id: "mi_agenda", label: "Mi agenda", Icon: Calendar, soloSuper: true }, { id: "mi_tareas", label: "Mis tareas", Icon: ClipboardCheck, soloSuper: true }, { id: "diario", label: "Diario", Icon: BookOpen, soloSuper: true }] },
   { label: "Operativa", items: [
     { id: "ventas", label: "Ventas (TPV)", Icon: ShoppingCart },
+    { id: "clases", label: "Clases", Icon: GraduationCap },
     { id: "caja", label: "Caja diaria", Icon: Banknote },
     { id: "historial", label: "Historial de ventas", Icon: Receipt },
     { id: "pendientes", label: "Pendientes de pago", Icon: Wallet },
@@ -1290,7 +1291,7 @@ function ListaRetiradas({ caja, esSuper, onAnular }) {
   );
 }
 
-function Caja({ caja, ventas, empleados, esSuper, currentUser }) {
+function Caja({ caja, ventas, empleados, esSuper, currentUser, clasesEfectivo = 0 }) {
   const [modal, setModal] = useState(null); // "apertura" | "cierre" | null
   const [modalRetirada, setModalRetirada] = useState(false);
 
@@ -1312,7 +1313,7 @@ function Caja({ caja, ventas, empleados, esSuper, currentUser }) {
   const desglosePago = Object.fromEntries(metodosHoy.map((m) => [m, porMetodo(m)]));
   const totalVentas = cobrosHoy.reduce((s, v) => s + (v.total || 0), 0);
   const retiradasHoy = totalRetiradas(cajaHoy);
-  const efectivoEsperado = r2((cajaHoy?.fondoInicial || 0) + ventasEfectivo - retiradasHoy);
+  const efectivoEsperado = r2((cajaHoy?.fondoInicial || 0) + ventasEfectivo + clasesEfectivo - retiradasHoy);
 
   async function registrarRetirada({ empleado, importe, motivo, nota }) {
     const r = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), importe, motivo, nota, empleadoId: empleado.id, empleadoNombre: empleado.nombre, fecha: new Date().toISOString(), registradoPor: currentUser?.email || "" };
@@ -1346,7 +1347,7 @@ function Caja({ caja, ventas, empleados, esSuper, currentUser }) {
       estado: "cerrada",
       empleadoCierreId: empleado.id, empleadoCierreNombre: empleado.nombre,
       horaCierre: serverTimestamp(), notasCierre: notas,
-      efectivoContado: importe, conteoCierre: conteo, efectivoEsperado, diferencia, totalRetiradas: retiradasHoy,
+      efectivoContado: importe, conteoCierre: conteo, efectivoEsperado, diferencia, totalRetiradas: retiradasHoy, clasesEfectivo,
       ventasEfectivo, ventasTarjeta, ventasBono, ventasBizum, ventasTransferencia, desglosePago, totalVentas, totalPendienteHoy,
     });
     setModal(null);
@@ -1391,7 +1392,7 @@ function Caja({ caja, ventas, empleados, esSuper, currentUser }) {
           </div>
           <DesglosePago desglose={desglosePago} total={totalVentas} numVentas={cobrosHoy.length} pendiente={totalPendienteHoy} numPendientes={pendientesHoy.length} />
           <div className="mt-3 bg-[#F3F4F6] rounded-xl p-3.5 flex items-center justify-between">
-            <p className="text-sm font-semibold text-[#4B5563]">Efectivo esperado en caja (fondo + metálico{retiradasHoy ? " − retiradas" : ""})</p>
+            <p className="text-sm font-semibold text-[#4B5563]">Efectivo esperado en caja (fondo + metálico{clasesEfectivo ? ` + clases en metálico ${euros(clasesEfectivo)}` : ""}{retiradasHoy ? " − retiradas" : ""})</p>
             <p className="text-base font-semibold" style={{ color: PRIMARY }}>{euros(efectivoEsperado)}</p>
           </div>
           <ListaRetiradas caja={cajaHoy} esSuper={esSuper} onAnular={anularRetirada} />
@@ -7186,10 +7187,325 @@ function Variacion({ actual, anterior }) {
 const SECCIONES_INFORME = [
   ["resumen", "Resumen"], ["dias", "Por día"], ["productos", "Productos"], ["categorias", "Categorías"], ["cobros", "Cobros y pendientes"],
   ["empleados", "Empleados"], ["clientes", "Clientes"], ["horas", "Horas y días"], ["iva", "IVA"], ["descuentos", "Ofertas y descuentos"],
-  ["devoluciones", "Devoluciones"], ["caja", "Caja"], ["compras", "Compras"], ["stock", "Stock"],
+  ["devoluciones", "Devoluciones"], ["caja", "Caja"], ["compras", "Compras"], ["stock", "Stock"], ["clases", "Clases"],
 ];
 
-function Informes({ ventas, productos, caja, entradas, seccionInicial = "resumen" }) {
+// ════════════════════════════════════════════════════════════════════
+// CLASES — cobro de clases y cursos desde el Proshop
+// Los cobros se guardan como ingresos en el documento de Academia
+// (academia/datos → ingresos, categoría «Cursos y grupos»). Así:
+//  · Academia los ve en la ficha del alumno (pagos realizados).
+//  · Finanzas los recoge solo, como ingreso de Academia (JMCF).
+// Los tipos de clase y sus precios se guardan en proshop_config/tipos-clase.
+// ════════════════════════════════════════════════════════════════════
+const CATEGORIA_CLASES = "Cursos y grupos";
+const METODOS_CLASE = ["Efectivo", "Tarjeta", "Bizum", "Transferencia"];
+const TIPOS_CLASE_DEFECTO = [
+  { id: "curso-hcp", nombre: "Curso HCP (A–E)", precio: 164.95, precioOtros: 174.95, numClases: "", ivaPct: 21, activo: true },
+  { id: "clase-individual", nombre: "Clase individual", precio: 0, precioOtros: "", numClases: 1, ivaPct: 21, activo: true },
+  { id: "avanzado-a", nombre: "Avanzado A (infantil)", precio: 0, precioOtros: "", numClases: "", ivaPct: 21, activo: true },
+];
+const idCorto = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const numES = (v) => Number(String(v ?? "").replace(",", ".")) || 0;
+// Precio de un tipo de clase según la forma de pago: el precio base es en
+// metálico; si hay «precio con otros pagos» se usa para tarjeta, Bizum y transferencia.
+function precioClase(tipo, metodo) {
+  if (!tipo) return 0;
+  const otros = numES(tipo.precioOtros);
+  return metodo !== "Efectivo" && otros > 0 ? otros : numES(tipo.precio);
+}
+const esIngresoClase = (i) => !!i && (i.categoria === CATEGORIA_CLASES || !!i.cobroId);
+const tipoDeIngreso = (i) => i.tipoClase || String(i.concepto || "Cobro de Academia").split(" — ")[0];
+
+// Datos de Academia en vivo (alumnos e ingresos). Solo lectura aquí.
+function useAcademia() {
+  const [estado, setEstado] = useState({ alumnos: [], ingresos: [], cargando: true, error: "" });
+  useEffect(() => {
+    const unsub = onSnapshot(doc(db, "academia", "datos"), (snap) => {
+      const d = snap.exists() ? snap.data() : {};
+      setEstado({ alumnos: d.alumnos || [], ingresos: d.ingresos || [], cargando: false, error: "" });
+    }, (err) => { console.warn("Academia:", err); setEstado((e) => ({ ...e, cargando: false, error: String(err?.code || err) })); });
+    return () => unsub();
+  }, []);
+  return estado;
+}
+
+function useTiposClase() {
+  const [tipos, setTipos] = useState(TIPOS_CLASE_DEFECTO);
+  useEffect(() => {
+    const unsub = onSnapshot(docClub("proshop_config", "tipos-clase"), (snap) => {
+      const t = snap.exists() ? snap.data().tipos : null;
+      setTipos(Array.isArray(t) && t.length ? t : TIPOS_CLASE_DEFECTO);
+    }, (err) => console.warn("Tipos de clase:", err));
+    return () => unsub();
+  }, []);
+  return tipos;
+}
+
+// Añade un ingreso al documento de Academia sin pisar nada (transacción).
+async function guardarIngresoClase(ing) {
+  const ref = doc(db, "academia", "datos");
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error("No se encuentra el documento de Academia.");
+    const d = snap.data();
+    const cats = d.categoriasIngreso || [];
+    const upd = { ingresos: [...(d.ingresos || []), ing], _ts: Date.now() };
+    if (!cats.some((x) => (x.nombre || x) === CATEGORIA_CLASES)) upd.categoriasIngreso = [...cats, { nombre: CATEGORIA_CLASES, precio: 0 }];
+    tx.update(ref, upd);
+  });
+}
+async function anularIngresoClase(id) {
+  const ref = doc(db, "academia", "datos");
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) return;
+    const ingresos = (snap.data().ingresos || []).filter((i) => !(i.id === id && i.origen === "proshop"));
+    tx.update(ref, { ingresos, _ts: Date.now() });
+  });
+}
+
+function Clases({ academia, tipos, userRole, currentUser, empleados }) {
+  const esSuper = userRole === "superadmin";
+  const [modalCobro, setModalCobro] = useState(false);
+  const [modalTipos, setModalTipos] = useState(false);
+  const [periodo, setPeriodo] = useState("hoy");
+  const hoy = fechaId();
+  const mesIni = hoy.slice(0, 8) + "01";
+  const ingresos = useMemo(() => academia.ingresos.filter(esIngresoClase).filter((i) => Number(i.importeTotal ?? i.importeBase ?? 0) !== 0)
+    .sort((a, b) => String(b.fecha || "").localeCompare(String(a.fecha || "")) || String(b.cobradoEn || "").localeCompare(String(a.cobradoEn || ""))), [academia.ingresos]);
+  const importe = (i) => Number(i.importeTotal ?? i.importeBase ?? 0);
+  const sumar = (arr) => r2(arr.reduce((s, i) => s + importe(i), 0));
+  const deHoy = ingresos.filter((i) => i.fecha === hoy);
+  const delMes = ingresos.filter((i) => (i.fecha || "") >= mesIni && (i.fecha || "") <= hoy);
+  // El personal solo ve los cobros de hoy; José ve todo.
+  const periodoEf = esSuper ? periodo : "hoy";
+  const lista = periodoEf === "hoy" ? deHoy : periodoEf === "mes" ? delMes : ingresos;
+
+  async function anular(i) {
+    if (!confirm(`¿Anular el cobro «${i.concepto}» de ${euros(importe(i))}? Se quitará también de Academia y de Finanzas.`)) return;
+    try { await anularIngresoClase(i.id); } catch (e) { alert("No se pudo anular: " + (e?.message || e)); }
+  }
+
+  return (
+    <div>
+      <Cabecera titulo="Clases" subtitulo="Cobro de clases y cursos. Cada cobro se apunta solo en Academia (ficha del alumno) y en Finanzas.">
+        {esSuper && <BotonSecundario icon={Settings2} onClick={() => setModalTipos(true)}>Tipos de clase y precios</BotonSecundario>}
+        <BotonPrimario icon={GraduationCap} onClick={() => setModalCobro(true)}>Cobrar clase</BotonPrimario>
+      </Cabecera>
+
+      {academia.error && <Tarjeta className="p-4 mb-5 border-[#FDE68A] bg-[#FFFBEB] text-sm text-[#92400E]">No se pueden leer los datos de Academia ({academia.error}). Los cobros no se podrán guardar hasta que se solucione.</Tarjeta>}
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+        <Kpi titulo="Cobrado hoy" valor={euros(sumar(deHoy))} detalle={`${deHoy.length} cobro(s) · metálico ${euros(sumar(deHoy.filter((i) => i.metodo === "Efectivo")))}`} />
+        {esSuper && <Kpi titulo="Cobrado este mes" valor={euros(sumar(delMes))} detalle={`${delMes.length} cobro(s)`} />}
+        {esSuper && <Kpi titulo="Desde el Proshop (mes)" valor={euros(sumar(delMes.filter((i) => i.origen === "proshop")))} detalle="El resto se cobró en Academia" />}
+      </div>
+
+      {esSuper && (
+        <div className="flex flex-wrap gap-2 mb-4">
+          {[["hoy", "Hoy"], ["mes", "Este mes"], ["todo", "Todo"]].map(([id, txt]) => <PillFiltro key={id} activo={periodo === id} onClick={() => setPeriodo(id)}>{txt}</PillFiltro>)}
+        </div>
+      )}
+
+      <Tarjeta className="overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-xs text-[#4B5563] bg-[#F9FAFB] border-b border-[#E5E7EB]"><tr>
+              <th className="px-4 py-2.5 text-left font-semibold">Fecha</th>
+              <th className="px-4 py-2.5 text-left font-semibold">Alumno</th>
+              <th className="px-4 py-2.5 text-left font-semibold">Tipo de clase</th>
+              <th className="px-4 py-2.5 text-left font-semibold">Forma de pago</th>
+              <th className="px-4 py-2.5 text-left font-semibold">Dónde</th>
+              <th className="px-4 py-2.5 text-right font-semibold">Importe</th>
+              {esSuper && <th />}
+            </tr></thead>
+            <tbody>
+              {lista.slice(0, 300).map((i) => (
+                <tr key={i.id} className="border-b border-[#F0F1F3] last:border-0">
+                  <td className="px-4 py-2.5 whitespace-nowrap">{i.fecha ? new Date(i.fecha + "T12:00:00").toLocaleDateString("es-ES") : "—"}</td>
+                  <td className="px-4 py-2.5 font-medium text-[#111827]">{i.alumnoNombre || String(i.concepto || "").split(" — ")[1] || "—"}{i.nota && <span className="block text-xs font-normal text-[#4B5563]">{i.nota}</span>}</td>
+                  <td className="px-4 py-2.5">{tipoDeIngreso(i)}{i.numClases ? <span className="text-xs text-[#4B5563]"> · {i.numClases} clase(s)</span> : null}</td>
+                  <td className="px-4 py-2.5">{nombreMetodo(i.metodo) || "—"}</td>
+                  <td className="px-4 py-2.5"><Badge tone={i.origen === "proshop" ? "dorado" : "neutral"}>{i.origen === "proshop" ? "Proshop" : "Academia"}</Badge></td>
+                  <td className="px-4 py-2.5 text-right whitespace-nowrap font-semibold">{euros(importe(i))}</td>
+                  {esSuper && <td className="px-2 py-2.5 text-right">{i.origen === "proshop" && <button title="Anular cobro" onClick={() => anular(i)} className="p-1.5 rounded-lg text-[#4B5563] hover:text-[#C64B3F] hover:bg-[#FBE9E7]"><Trash2 size={15} /></button>}</td>}
+                </tr>
+              ))}
+              {lista.length === 0 && <tr><td colSpan={esSuper ? 7 : 6} className="px-4 py-10 text-center text-[#4B5563]">{academia.cargando ? "Cargando…" : "No hay cobros de clases en este periodo."}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </Tarjeta>
+
+      <ModalCobroClase open={modalCobro} onClose={() => setModalCobro(false)} tipos={tipos} academia={academia} currentUser={currentUser} empleados={empleados} />
+      {esSuper && <ModalTiposClase open={modalTipos} onClose={() => setModalTipos(false)} tipos={tipos} />}
+    </div>
+  );
+}
+
+function ModalCobroClase({ open, onClose, tipos, academia, currentUser, empleados }) {
+  const activos = tipos.filter((t) => t.activo !== false);
+  const [tipoId, setTipoId] = useState("");
+  const [alumno, setAlumno] = useState("");
+  const [metodo, setMetodo] = useState("Efectivo");
+  const [importe, setImporte] = useState("");
+  const [fecha, setFecha] = useState(fechaId());
+  const [nota, setNota] = useState("");
+  const [empleadoId, setEmpleadoId] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  const tipo = activos.find((t) => t.id === tipoId);
+  const listaEmpleados = (empleados?.datos || []).filter((e) => e.activo !== false);
+  useEffect(() => { if (open) { setTipoId(activos[0]?.id || ""); setAlumno(""); setMetodo("Efectivo"); setFecha(fechaId()); setNota(""); setEmpleadoId(""); } }, [open]);
+  useEffect(() => { if (tipo) setImporte(String(precioClase(tipo, metodo) || "").replace(".", ",")); }, [tipoId, metodo, open]);
+  const alumnosOrden = useMemo(() => academia.alumnos.filter((a) => a.activo !== false && a.nombre).map((a) => ({ id: a.id, nombre: String(a.nombre).trim() })).sort((a, b) => a.nombre.localeCompare(b.nombre, "es")), [academia.alumnos]);
+  const alumnoSel = alumnosOrden.find((a) => a.nombre.toLowerCase() === alumno.trim().toLowerCase());
+  const total = Math.round(numES(importe) * 100) / 100;
+
+  async function cobrar() {
+    if (!tipo) return alert("Elige el tipo de clase.");
+    if (!alumno.trim()) return alert("Escribe el nombre del alumno.");
+    if (!(total > 0)) return alert("El importe tiene que ser mayor que 0.");
+    if (listaEmpleados.length && !empleadoId) return alert("Elige quién cobra.");
+    const ivaPct = Number(tipo.ivaPct ?? 21) || 0;
+    const base = Math.round((total / (1 + ivaPct / 100)) * 100) / 100;
+    const emp = listaEmpleados.find((e) => e.id === empleadoId);
+    const nombreAlumno = alumnoSel ? alumnoSel.nombre : alumno.trim();
+    const ing = {
+      id: "ps-" + idCorto(), fecha, categoria: CATEGORIA_CLASES,
+      concepto: `${tipo.nombre} — ${nombreAlumno}`,
+      alumnoId: alumnoSel ? alumnoSel.id : "", alumnoNombre: nombreAlumno,
+      importeBase: base, ivaPct, ivaImporte: Math.round((total - base) * 100) / 100,
+      retencionPct: 0, retencionImporte: 0, importeTotal: total, metodo,
+      origen: "proshop", tipoClaseId: tipo.id, tipoClase: tipo.nombre, numClases: tipo.numClases || "",
+      nota: nota.trim(), cobradoPor: emp ? emp.nombre : (currentUser?.email || ""), cobradoEn: new Date().toISOString(),
+    };
+    setGuardando(true);
+    try {
+      await guardarIngresoClase(ing);
+      onClose();
+    } catch (e) { alert("No se pudo guardar el cobro: " + (e?.message || e)); }
+    setGuardando(false);
+  }
+
+  return (
+    <Modal open={open} onClose={onClose} title="Cobrar clase">
+      {activos.length === 0 ? <p className="text-sm text-[#4B5563]">No hay tipos de clase activos. José tiene que darlos de alta en «Tipos de clase y precios».</p> : (<>
+        <Field label="Tipo de clase">
+          <select className={inputCls} value={tipoId} onChange={(e) => setTipoId(e.target.value)}>
+            {activos.map((t) => <option key={t.id} value={t.id}>{t.nombre}{numES(t.precio) ? ` · ${euros(t.precio)}` : ""}</option>)}
+          </select>
+        </Field>
+        <Field label="Alumno">
+          <input className={inputCls} list="lista-alumnos-academia" value={alumno} onChange={(e) => setAlumno(e.target.value)} placeholder="Escribe para buscar en Academia" />
+          <datalist id="lista-alumnos-academia">{alumnosOrden.map((a) => <option key={a.id} value={a.nombre} />)}</datalist>
+          {alumno.trim() && <span className={cx("block text-xs mt-1", alumnoSel ? "text-[#2E7D4F]" : "text-[#A97B24]")}>{alumnoSel ? "✓ Alumno de Academia: el pago saldrá en su ficha." : "No está en Academia: el cobro se guarda igualmente, sin ficha de alumno."}</span>}
+        </Field>
+        <Field label="Forma de pago">
+          <div className="flex flex-wrap gap-2">
+            {METODOS_CLASE.map((m) => <PillFiltro key={m} activo={metodo === m} onClick={() => setMetodo(m)}>{nombreMetodo(m)}</PillFiltro>)}
+          </div>
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Importe (€, IVA incl.)"><input className={inputCls} inputMode="decimal" value={importe} onChange={(e) => setImporte(e.target.value)} /></Field>
+          <Field label="Fecha"><input type="date" className={inputCls} value={fecha} onChange={(e) => setFecha(e.target.value || fechaId())} /></Field>
+        </div>
+        {listaEmpleados.length > 0 && (
+          <Field label="Cobra">
+            <select className={inputCls} value={empleadoId} onChange={(e) => setEmpleadoId(e.target.value)}>
+              <option value="">— Elige —</option>
+              {listaEmpleados.map((e) => <option key={e.id} value={e.id}>{e.nombre}</option>)}
+            </select>
+          </Field>
+        )}
+        <Field label="Nota (opcional)"><input className={inputCls} value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej.: curso C de enero" /></Field>
+        <div className="flex justify-between items-center mt-5">
+          <p className="text-lg font-semibold text-[#111827]">{euros(total)}</p>
+          <BotonPrimario icon={GraduationCap} onClick={cobrar} disabled={guardando}>{guardando ? "Guardando…" : "Cobrar"}</BotonPrimario>
+        </div>
+      </>)}
+    </Modal>
+  );
+}
+
+function ModalTiposClase({ open, onClose, tipos }) {
+  const [filas, setFilas] = useState([]);
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => { if (open) setFilas(tipos.map((t) => ({ ...t, precio: String(t.precio ?? "").replace(".", ","), precioOtros: String(t.precioOtros ?? "").replace(".", ",") }))); }, [open]);
+  const cambiar = (i, k, v) => setFilas((fs) => fs.map((f, j) => (j === i ? { ...f, [k]: v } : f)));
+  async function guardar() {
+    const limpias = filas.filter((f) => String(f.nombre || "").trim()).map((f) => ({
+      id: f.id || "t-" + idCorto(), nombre: String(f.nombre).trim(), precio: numES(f.precio),
+      precioOtros: String(f.precioOtros ?? "").trim() ? numES(f.precioOtros) : "", numClases: String(f.numClases ?? "").trim() ? Number(f.numClases) || "" : "",
+      ivaPct: Number(f.ivaPct ?? 21) || 0, activo: f.activo !== false,
+    }));
+    setGuardando(true);
+    try { await guardarDocId("proshop_config", "tipos-clase", { tipos: limpias, actualizado: serverTimestamp() }); onClose(); }
+    catch (e) { alert("No se pudo guardar: " + (e?.message || e)); }
+    setGuardando(false);
+  }
+  return (
+    <Modal open={open} onClose={onClose} title="Tipos de clase y precios" wide>
+      <p className="text-xs text-[#4B5563] mb-4">«Precio» es en metálico. «Precio otros pagos» se aplica a tarjeta, Bizum y transferencia (déjalo vacío si es el mismo). Desmarca «Activo» para ocultar un tipo sin borrarlo.</p>
+      <div className="space-y-3">
+        {filas.map((f, i) => (
+          <div key={f.id || i} className="border border-[#E5E7EB] rounded-xl p-3">
+            <div className="grid grid-cols-2 md:grid-cols-6 gap-2 items-end">
+              <label className="col-span-2 text-xs font-medium">Nombre<input className={inputCls} value={f.nombre} onChange={(e) => cambiar(i, "nombre", e.target.value)} /></label>
+              <label className="text-xs font-medium">Precio (€)<input className={inputCls} inputMode="decimal" value={f.precio} onChange={(e) => cambiar(i, "precio", e.target.value)} /></label>
+              <label className="text-xs font-medium">Precio otros pagos<input className={inputCls} inputMode="decimal" value={f.precioOtros} onChange={(e) => cambiar(i, "precioOtros", e.target.value)} /></label>
+              <label className="text-xs font-medium">Nº clases<input className={inputCls} inputMode="numeric" value={f.numClases ?? ""} onChange={(e) => cambiar(i, "numClases", e.target.value)} /></label>
+              <label className="text-xs font-medium">IVA %<input className={inputCls} inputMode="numeric" value={f.ivaPct ?? 21} onChange={(e) => cambiar(i, "ivaPct", e.target.value)} /></label>
+            </div>
+            <div className="flex items-center justify-between mt-2">
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.activo !== false} onChange={(e) => cambiar(i, "activo", e.target.checked)} /> Activo</label>
+              <button onClick={() => setFilas((fs) => fs.filter((_, j) => j !== i))} className="text-xs text-[#C64B3F] flex items-center gap-1"><Trash2 size={13} /> Quitar</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="flex justify-between mt-5">
+        <BotonSecundario icon={Plus} onClick={() => setFilas((fs) => [...fs, { id: "t-" + idCorto(), nombre: "", precio: "", precioOtros: "", numClases: "", ivaPct: 21, activo: true }])}>Añadir tipo</BotonSecundario>
+        <BotonPrimario icon={null} onClick={guardar} disabled={guardando}>{guardando ? "Guardando…" : "Guardar"}</BotonPrimario>
+      </div>
+    </Modal>
+  );
+}
+
+// Informe de clases (pestaña «Clases» de Informes).
+function InformeClases({ academia, rango, sufijo }) {
+  const C = (titulo, clave, tipo, extra = {}) => ({ titulo, clave, tipo, derecha: ["eur", "num", "pct"].includes(tipo), ...extra });
+  const lista = useMemo(() => academia.ingresos.filter(esIngresoClase).map((i) => ({ ...i, d: new Date((i.fecha || "") + "T12:00:00"), imp: Number(i.importeTotal ?? i.importeBase ?? 0) }))
+    .filter((i) => !isNaN(i.d) && i.d >= rango.desde && i.d <= rango.hasta && i.imp !== 0).sort((a, b) => b.d - a.d), [academia.ingresos, rango]);
+  const agrupar = (fn) => Object.values(lista.reduce((acc, i) => { const k = fn(i) || "—"; (acc[k] ||= { nombre: k, cobros: 0, importe: 0, base: 0 }); acc[k].cobros++; acc[k].importe = r2(acc[k].importe + i.imp); acc[k].base = r2(acc[k].base + Number(i.importeBase ?? i.imp)); return acc; }, {})).sort((a, b) => b.importe - a.importe);
+  const total = r2(lista.reduce((s, i) => s + i.imp, 0));
+  const base = r2(lista.reduce((s, i) => s + Number(i.importeBase ?? i.imp), 0));
+  const desdeProshop = r2(lista.filter((i) => i.origen === "proshop").reduce((s, i) => s + i.imp, 0));
+  const porTipo = agrupar(tipoDeIngreso), porMetodo = agrupar((i) => nombreMetodo(i.metodo)), porAlumno = agrupar((i) => i.alumnoNombre || String(i.concepto || "").split(" — ")[1]);
+  const suma = (arr, k) => r2(arr.reduce((s, f) => s + (Number(f[k]) || 0), 0));
+  return (<>
+    <p className="text-xs text-[#4B5563] mb-3">Clases y cursos cobrados (en el Proshop o en Academia). Van aparte de las ventas de la tienda.</p>
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+      <Kpi titulo="Cobrado en clases (con IVA)" valor={euros(total)} detalle={`Base ${euros(base)} + IVA ${euros(r2(total - base))}`} />
+      <Kpi titulo="Cobros" valor={lista.length.toLocaleString("es-ES")} detalle={lista.length ? `Medio ${euros(r2(total / lista.length))}` : ""} />
+      <Kpi titulo="Cobrado desde el Proshop" valor={euros(desdeProshop)} detalle={`En Academia ${euros(r2(total - desdeProshop))}`} />
+    </div>
+    <TablaInforme titulo="Clases por tipo" nombreCSV={`clases-por-tipo_${sufijo}`} barra="importe"
+      columnas={[C("Tipo de clase", "nombre"), C("Cobros", "cobros", "num"), C("Base (sin IVA)", "base", "eur"), C("Importe (con IVA)", "importe", "eur")]}
+      filas={porTipo} totales={{ cobros: suma(porTipo, "cobros"), base: suma(porTipo, "base"), importe: suma(porTipo, "importe") }} />
+    <TablaInforme titulo="Clases por forma de pago" nombreCSV={`clases-por-pago_${sufijo}`} barra="importe"
+      columnas={[C("Forma de pago", "nombre"), C("Cobros", "cobros", "num"), C("Importe", "importe", "eur")]}
+      filas={porMetodo} totales={{ cobros: suma(porMetodo, "cobros"), importe: suma(porMetodo, "importe") }} />
+    <TablaInforme titulo="Clases por alumno" nombreCSV={`clases-por-alumno_${sufijo}`} barra="importe" limite={30}
+      columnas={[C("Alumno", "nombre"), C("Cobros", "cobros", "num"), C("Importe", "importe", "eur")]}
+      filas={porAlumno} totales={{ cobros: suma(porAlumno, "cobros"), importe: suma(porAlumno, "importe") }} />
+    <TablaInforme titulo="Detalle de cobros de clases" nombreCSV={`clases-detalle_${sufijo}`} limite={50}
+      columnas={[C("Fecha", "d", "fecha"), C("Concepto", "concepto"), C("Forma de pago", "metodo", undefined, { valor: (f) => nombreMetodo(f.metodo) }), C("Dónde", "origen", undefined, { valor: (f) => (f.origen === "proshop" ? "Proshop" : "Academia") }), C("Importe", "imp", "eur")]}
+      filas={lista} totales={{ imp: total }} vacio="No hay cobros de clases en este periodo." />
+  </>);
+}
+
+function Informes({ ventas, productos, caja, entradas, academia, seccionInicial = "resumen" }) {
   const [periodo, setPeriodo] = useState("mes");
   const [desdeTxt, setDesdeTxt] = useState(fechaId(new Date(new Date().getFullYear(), new Date().getMonth(), 1)));
   const [hastaTxt, setHastaTxt] = useState(fechaId());
@@ -7335,6 +7651,8 @@ function Informes({ ventas, productos, caja, entradas, seccionInicial = "resumen
           filas={inf.entradas} />
       </>)}
 
+      {ver("clases") && academia && <InformeClases academia={academia} rango={rango} sufijo={sufijo} />}
+
       {ver("stock") && (<>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
           <Kpi titulo="Stock a precio de coste" valor={euros(R.valorStockCoste)} detalle={R.prodSinCoste ? `${R.prodSinCoste} productos sin coste no suman` : "Dinero invertido en tienda"} />
@@ -7390,6 +7708,10 @@ function AppProshop({ currentUser, userRole }) {
   const proveedores = useColeccion(COL_PROVEEDORES, "nombre", "asc");
   const nombresProveedores = useMemo(() => [...new Set([...proveedores.datos.filter((p) => p.activo !== false).map((p) => p.nombre), ...productos.datos.map((p) => p.proveedor)].map((n) => (n || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es")), [proveedores.datos, productos.datos]);
   useInventariosAuto(productos, inventarios, programasInv);
+  const academia = useAcademia();
+  const tiposClase = useTiposClase();
+  // Clases cobradas hoy en metálico desde el Proshop: ese dinero entra en la caja.
+  const clasesEfectivoHoy = useMemo(() => Math.round(academia.ingresos.filter((i) => i.origen === "proshop" && i.metodo === "Efectivo" && i.fecha === fechaId()).reduce((s, i) => s + (Number(i.importeTotal) || 0), 0) * 100) / 100, [academia.ingresos]);
 
   useSemillas(empleados, categorias);
 
@@ -7397,7 +7719,7 @@ function AppProshop({ currentUser, userRole }) {
     panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas", pendientes: "Pendientes de pago",
     fichajes: "Fichajes", productos: "Productos", ofertas: "Ofertas", equipo: "Equipo",
     ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", clientes: "Clientes", bonos: "Bonos regalo", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", diario: "Diario",
-    entradas: "Entradas de mercancía", informes: "Informes", movimientos: "Movimientos de stock", proveedores: "Proveedores",
+    entradas: "Entradas de mercancía", informes: "Informes", clases: "Clases", movimientos: "Movimientos de stock", proveedores: "Proveedores",
   };
 
   return (
@@ -7422,8 +7744,9 @@ function AppProshop({ currentUser, userRole }) {
           {vista === "mi_agenda" && userRole === "superadmin" && <MiAgendaVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "mi_tareas" && userRole === "superadmin" && <MisTareasVista db={db} F={MI_AGENDA_F} ink="#1f2a33" soft="#5C6C62" />}
           {vista === "diario" && userRole === "superadmin" && <DiarioVista db={db} F={MI_AGENDA_F} area="Proshop" ink="#1f2a33" soft="#5C6C62" />}
+          {vista === "clases" && <Clases academia={academia} tipos={tiposClase} userRole={userRole} currentUser={currentUser} empleados={empleados} />}
           {vista === "ventas" && <TPV productos={productos} categorias={categorias} empleados={empleados} clientes={clientes} ofertas={ofertas} bonos={bonos} ventaPendiente={pendienteTPV} onPendienteCargada={() => setPendienteTPV(null)} />}
-          {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} esSuper={userRole === "superadmin"} currentUser={currentUser} />}
+          {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} esSuper={userRole === "superadmin"} currentUser={currentUser} clasesEfectivo={clasesEfectivoHoy} />}
           {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} empleados={empleados} />}
           {vista === "pendientes" && <VentasPendientes ventas={ventas} />}
           {vista === "clientes" && <Clientes clientes={clientes} ventas={ventas} userRole={userRole} />}
@@ -7437,7 +7760,7 @@ function AppProshop({ currentUser, userRole }) {
           {vista === "ofertas" && <Ofertas ofertas={ofertas} productos={productos} categorias={categorias} />}
           {vista === "inventario" && <Inventarios productos={productos} categorias={categorias} inventarios={inventarios} programas={programasInv} userRole={userRole} currentUser={currentUser} />}
           {vista === "entradas" && <EntradasMercancia entradas={entradas} productos={productos} empleados={empleados} esSuper={userRole === "superadmin"} />}
-          {vista === "informes" && userRole === "superadmin" && <Informes ventas={ventas} productos={productos} caja={caja} entradas={entradas} />}
+          {vista === "informes" && userRole === "superadmin" && <Informes ventas={ventas} productos={productos} caja={caja} entradas={entradas} academia={academia} />}
           {vista === "equipo" && <Equipo empleados={empleados} />}
           {vista === "ajustes" && <AjustesProshopView ventas={ventas} caja={caja} />}
         </main>
