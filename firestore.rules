@@ -103,9 +103,14 @@ service cloud.firestore {
     // Los crea y marca como pagados el servidor (Cloud Functions + Redsys),
     // que no pasa por estas reglas. Desde el Proshop solo el superadmin los
     // ve y cambia el estado de envío. Nadie los crea ni borra desde las apps.
+    // Pedidos manuales (WhatsApp, teléfono…): los crea el superadmin desde el
+    // Proshop, siempre sin pagar y con origen "manual".
     match /tienda_pedidos/{pedidoId} {
       allow read, update: if isSuperAdmin();
-      allow create, delete: if false;
+      allow create: if isSuperAdmin()
+        && request.resource.data.origen == 'manual'
+        && request.resource.data.estado == 'pendiente_pago';
+      allow delete: if false;
     }
     // — Colecciones de Academia — requieren sesión Y pertenecer al club —
     match /academia/{docId} {

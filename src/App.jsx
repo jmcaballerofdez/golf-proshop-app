@@ -4549,6 +4549,9 @@ function Clientes({ clientes, ventas, userRole }) {
     if (!Array.isArray(arr)) { alert("El JSON debe ser un array de clientes: [ { ... }, { ... } ]"); return; }
     const existentes = new Set(clientes.datos.map((c) => c.id));
     const porSocio = new Map(clientes.datos.filter((c) => c.numeroSocio && !c.idGolfManager).map((c) => [String(c.numeroSocio).trim(), c.id]));
+    const claveNif = (v) => String(v || "").toUpperCase().replace(/[^0-9A-Z]/g, "");
+    const porNif = new Map(clientes.datos.filter((c) => claveNif(c.nif).length >= 8).map((c) => [claveNif(c.nif), c.id]));
+    const porEmail = new Map(clientes.datos.filter((c) => c.email).map((c) => [normTxt(c.email), c.id]));
     let nuevos = 0, actualizados = 0, saltados = 0;
     const ops = [];
     for (const o of arr) {
@@ -4558,6 +4561,8 @@ function Clientes({ clientes, ventas, userRole }) {
       let id;
       if (datos.idGolfManager) id = "gm-" + datos.idGolfManager.replace(/[/\s]+/g, "-");
       else if (datos.numeroSocio && porSocio.has(datos.numeroSocio)) id = porSocio.get(datos.numeroSocio);
+      else if (claveNif(datos.nif).length >= 8 && porNif.has(claveNif(datos.nif))) id = porNif.get(claveNif(datos.nif));
+      else if (datos.email && porEmail.has(normTxt(datos.email))) id = porEmail.get(normTxt(datos.email));
       else id = doc(coleccionClub(COL_CLIENTES)).id;
       const existe = existentes.has(id);
       if (existe) { if (!o.origen) delete datos.origen; actualizados++; }
@@ -4722,8 +4727,187 @@ function usePedidosWeb() {
   return { datos, cargando };
 }
 
-function PedidosWeb() {
+// ── Pedido manual (WhatsApp, teléfono…) ─────────────────────────────
+// Se guarda en tienda_pedidos junto a los de la web, con origen "manual",
+// sin pagar. Al marcarlo pagado se descuenta el stock y el servidor manda
+// el email de confirmación al cliente (como en los pedidos de la web).
+const ENVIO_TIENDA = { coste: 9.95, gratisDesde: 100 };
+const METODOS_MANUAL = [["bizum", "Bizum"], ["transferencia", "Transferencia"], ["efectivo", "Efectivo"], ["tarjeta_tienda", "Tarjeta en tienda"]];
+const CANALES_MANUAL = ["WhatsApp", "Teléfono", "Email", "En persona"];
+const nombreMetodoPedido = (m) => (METODOS_MANUAL.find(([k]) => k === m) || [m, m === "bizum" ? "Bizum" : "Tarjeta"])[1];
+function numeroPedidoManual() {
+  const d = new Date();
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const r = crypto.getRandomValues(new Uint8Array(8));
+  return `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, "0")}` + [...r].map((x) => abc[x % abc.length]).join("");
+}
+
+function NuevoPedidoManual({ open, onClose, productos, clientes, campanas, currentUser }) {
+  const VACIO = { nombre: "", email: "", telefono: "", direccion: "", cp: "", ciudad: "", provincia: "", notas: "" };
+  const [cliente, setCliente] = useState(null);
+  const [datos, setDatos] = useState(VACIO);
+  const [entrega, setEntrega] = useState("domicilio");
+  const [metodo, setMetodo] = useState("bizum");
+  const [canal, setCanal] = useState("WhatsApp");
+  const [lineas, setLineas] = useState([]);
+  const [buscar, setBuscar] = useState("");
+  const [envioTxt, setEnvioTxt] = useState(null);
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => { if (open) { setCliente(null); setDatos(VACIO); setEntrega("domicilio"); setMetodo("bizum"); setCanal("WhatsApp"); setLineas([]); setBuscar(""); setEnvioTxt(null); } }, [open]);
+  useEffect(() => { if (cliente) setDatos({ nombre: cliente.nombre || "", email: cliente.email || "", telefono: cliente.telefono || "", direccion: cliente.direccion || "", cp: cliente.cp || "", ciudad: cliente.ciudad || "", provincia: cliente.provincia || "", notas: "" }); }, [cliente]);
+  const set = (k, v) => setDatos((d) => ({ ...d, [k]: v }));
+  const resultados = useMemo(() => {
+    const w = normTxt(buscar).split(/\s+/).filter(Boolean);
+    if (!w.length) return [];
+    return productos.datos.filter((p) => p.activo !== false && w.every((x) => normTxt([p.nombre, p.web?.nombre, p.codigoBarras, p.talla].join(" ")).includes(x))).slice(0, 10);
+  }, [buscar, productos.datos]);
+  const anadir = (p) => {
+    const precio = r2(precioVigente(p, campanas).precioConIVA);
+    setLineas((ls) => ls.some((l) => l.productoId === p.id) ? ls.map((l) => l.productoId === p.id ? { ...l, cantidad: l.cantidad + 1 } : l)
+      : [...ls, { productoId: p.id, nombre: p.web?.nombre || p.nombre, talla: p.talla || p.web?.talla || "", cantidad: 1, precio: String(precio).replace(".", ","), porcentajeIVA: Number(p.porcentajeIVA) || 0, stock: Number(p.stockActual) || 0 }]);
+    setBuscar("");
+  };
+  const num = (v) => Number(String(v ?? "").replace(",", ".")) || 0;
+  const lin = lineas.map((l) => ({ ...l, cantidad: Math.max(1, parseInt(l.cantidad, 10) || 1), precioN: r2(num(l.precio)) }));
+  const subtotal = r2(lin.reduce((s, l) => s + l.precioN * l.cantidad, 0));
+  const envioAuto = entrega === "recogida" || subtotal >= ENVIO_TIENDA.gratisDesde ? 0 : ENVIO_TIENDA.coste;
+  const envio = envioTxt === null ? envioAuto : r2(num(envioTxt));
+  const total = r2(subtotal + envio);
+  const faltaDir = entrega === "domicilio" && (!datos.direccion.trim() || !datos.cp.trim() || !datos.ciudad.trim() || !datos.provincia.trim());
+
+  async function guardar() {
+    if (datos.nombre.trim().length < 2) return alert("Pon el nombre del cliente.");
+    if (!datos.telefono.trim() && !datos.email.trim()) return alert("Pon al menos el teléfono o el email del cliente.");
+    if (!lin.length) return alert("Añade algún artículo.");
+    if (lin.some((l) => !(l.precioN > 0))) return alert("Hay un artículo sin precio.");
+    if (faltaDir) return alert("Para envío a domicilio hacen falta dirección, código postal, localidad y provincia.");
+    setGuardando(true);
+    try {
+      const cli = Object.fromEntries(Object.entries(datos).map(([k, v]) => [k, String(v || "").trim()]));
+      cli.email = cli.email.toLowerCase();
+      // Guarda o completa la ficha del cliente con los datos de este pedido
+      let clienteId = cliente?.id || null;
+      const ficha = { nombre: cli.nombre, email: cli.email, telefono: cli.telefono, direccion: cli.direccion, cp: cli.cp, ciudad: cli.ciudad, provincia: cli.provincia, actualizadoEn: serverTimestamp() };
+      if (clienteId) await setDoc(docClub(COL_CLIENTES, clienteId), Object.fromEntries(Object.entries(ficha).filter(([k, v]) => v !== "")), { merge: true });
+      else { const ref = await addDoc(coleccionClub(COL_CLIENTES), { ...ficha, origen: "pedido_manual", etiquetas: ["cliente online"], creadoEn: serverTimestamp() }); clienteId = ref.id; }
+      const numero = numeroPedidoManual();
+      const lineasOk = lin.map((l) => ({ productoId: l.productoId, nombre: l.nombre, talla: l.talla, cantidad: l.cantidad, precio: l.precioN, porcentajeIVA: l.porcentajeIVA, total: r2(l.precioN * l.cantidad), enStock: l.stock >= l.cantidad }));
+      await setDoc(doc(db, "tienda_pedidos", numero), {
+        numero, origen: "manual", canal, estado: "pendiente_pago", modo: "real", metodo, entrega, cliente: cli, clienteId,
+        lineas: lineasOk, subtotal, envio, total, plazo: lineasOk.every((l) => l.enStock) ? "24/48h" : "72/120h",
+        creadoPor: currentUser?.email || "", creadoEn: serverTimestamp(),
+      });
+      onClose(numero);
+    } catch (e) {
+      alert(e?.code === "permission-denied" ? "Falta publicar en Firebase la regla nueva de «tienda_pedidos» (te la he dejado en el chat)." : "No se pudo guardar el pedido: " + (e?.message || e));
+    }
+    setGuardando(false);
+  }
+
+  return (
+    <Modal open={open} onClose={() => onClose(null)} title="Nuevo pedido (WhatsApp, teléfono…)" wide>
+      <div className="grid sm:grid-cols-2 gap-x-4">
+        <Field label="Pedido recibido por">
+          <div className="flex flex-wrap gap-2">{CANALES_MANUAL.map((c) => <PillFiltro key={c} activo={canal === c} onClick={() => setCanal(c)}>{c}</PillFiltro>)}</div>
+        </Field>
+        <Field label="Cliente (búscalo o déjalo vacío si es nuevo)">
+          <SelectorCliente clientes={clientes} value={cliente} onChange={setCliente} />
+        </Field>
+      </div>
+      <div className="grid sm:grid-cols-3 gap-x-3">
+        <Field label="Nombre y apellidos *"><input className={inputCls} value={datos.nombre} onChange={(e) => set("nombre", e.target.value)} /></Field>
+        <Field label="Teléfono"><input className={inputCls} value={datos.telefono} onChange={(e) => set("telefono", e.target.value)} /></Field>
+        <Field label="Email (para mandarle la confirmación)"><input className={inputCls} value={datos.email} onChange={(e) => set("email", e.target.value)} /></Field>
+      </div>
+      <Field label="Entrega">
+        <div className="flex gap-2"><PillFiltro activo={entrega === "domicilio"} onClick={() => setEntrega("domicilio")}>Envío a domicilio</PillFiltro><PillFiltro activo={entrega === "recogida"} onClick={() => setEntrega("recogida")}>Recoge en el club</PillFiltro></div>
+      </Field>
+      {entrega === "domicilio" && (<>
+        {cliente && faltaDir && <p className="text-xs text-[#A97B24] -mt-2 mb-2">Este cliente no tiene la dirección completa: complétala y se guardará en su ficha.</p>}
+        <div className="grid sm:grid-cols-4 gap-x-3">
+          <div className="sm:col-span-2"><Field label="Dirección *"><input className={inputCls} value={datos.direccion} onChange={(e) => set("direccion", e.target.value)} /></Field></div>
+          <Field label="C. postal *"><input className={inputCls} value={datos.cp} onChange={(e) => set("cp", e.target.value)} /></Field>
+          <Field label="Localidad *"><input className={inputCls} value={datos.ciudad} onChange={(e) => set("ciudad", e.target.value)} /></Field>
+        </div>
+        <div className="grid sm:grid-cols-4 gap-x-3"><Field label="Provincia *"><input className={inputCls} value={datos.provincia} onChange={(e) => set("provincia", e.target.value)} /></Field></div>
+      </>)}
+
+      <Field label="Artículos">
+        <div className="relative">
+          <input className={inputCls} placeholder="Busca por nombre o código de barras" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
+          {resultados.length > 0 && (
+            <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-[#E5E7EB] rounded-xl shadow-lg max-h-64 overflow-y-auto">
+              {resultados.map((p) => (
+                <button type="button" key={p.id} onClick={() => anadir(p)} className="w-full text-left px-3.5 py-2 text-sm hover:bg-[#F3F4F6] flex justify-between gap-3">
+                  <span className="truncate">{p.web?.nombre || p.nombre}{p.talla ? ` · ${p.talla}` : ""}</span>
+                  <span className="whitespace-nowrap text-[#4B5563]">{euros(precioVigente(p, campanas).precioConIVA)} · stock {Number(p.stockActual) || 0}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </Field>
+      {lin.length > 0 && (
+        <div className="rounded-xl border border-[#E5E7EB] divide-y divide-[#E5E7EB] mb-4 text-sm">
+          {lin.map((l, i) => (
+            <div key={l.productoId} className="flex flex-wrap items-center gap-2 px-3 py-2">
+              <span className="flex-1 min-w-[160px] font-medium text-[#111827]">{l.nombre}{l.talla ? ` · ${l.talla}` : ""}{l.stock < l.cantidad && <span className="ml-2"><Badge tone="rojo">Pedir al proveedor</Badge></span>}</span>
+              <input type="number" min="1" className={cx(inputCls, "w-16")} value={lineas[i].cantidad} onChange={(e) => setLineas((ls) => ls.map((x, j) => j === i ? { ...x, cantidad: e.target.value } : x))} />
+              <input inputMode="decimal" className={cx(inputCls, "w-24")} value={lineas[i].precio} onChange={(e) => setLineas((ls) => ls.map((x, j) => j === i ? { ...x, precio: e.target.value } : x))} title="Precio por unidad con IVA" />
+              <span className="w-20 text-right">{euros(l.precioN * l.cantidad)}</span>
+              <button type="button" onClick={() => setLineas((ls) => ls.filter((_, j) => j !== i))} className="p-1.5 text-[#4B5563] hover:text-[#C64B3F]"><Trash2 size={15} /></button>
+            </div>
+          ))}
+          <div className="flex items-center justify-between px-3 py-2 text-[#4B5563]"><span>Envío {envioTxt === null && entrega === "domicilio" ? (envioAuto ? "(9,95 €)" : "(gratis desde 100 €)") : ""}</span>
+            <input inputMode="decimal" className={cx(inputCls, "w-24 text-right")} value={envioTxt === null ? String(envioAuto).replace(".", ",") : envioTxt} onChange={(e) => setEnvioTxt(e.target.value)} /></div>
+          <div className="flex justify-between px-3 py-2 font-semibold text-base" style={{ color: PRIMARY }}><span>Total</span><span>{euros(total)}</span></div>
+        </div>
+      )}
+      <div className="grid sm:grid-cols-2 gap-x-4">
+        <Field label="Cómo va a pagar">
+          <div className="flex flex-wrap gap-2">{METODOS_MANUAL.map(([k, n]) => <PillFiltro key={k} activo={metodo === k} onClick={() => setMetodo(k)}>{n}</PillFiltro>)}</div>
+        </Field>
+        <Field label="Notas (opcional)"><input className={inputCls} value={datos.notas} onChange={(e) => set("notas", e.target.value)} placeholder="Ej.: talla, color, cuándo lo quiere…" /></Field>
+      </div>
+      <div className="flex justify-between items-center mt-4">
+        <p className="text-xs text-[#4B5563] max-w-md">Queda «Sin pagar». Cuando te llegue el dinero, ábrelo y pulsa «Marcar pagado»: se descuenta el stock y el cliente recibe el email de confirmación.</p>
+        <BotonPrimario icon={ShoppingCart} onClick={guardar} disabled={guardando}>{guardando ? "Guardando…" : "Crear pedido"}</BotonPrimario>
+      </div>
+    </Modal>
+  );
+}
+
+// Marca pagado un pedido manual: descuenta stock, apunta el movimiento y el coste.
+async function marcarPedidoManualPagado(numero) {
+  const ref = doc(db, "tienda_pedidos", numero);
+  await runTransaction(db, async (t) => {
+    const ped = (await t.get(ref)).data();
+    if (!ped || ped.estado !== "pendiente_pago") throw new Error("Este pedido ya no está pendiente de pago.");
+    const prods = await Promise.all(ped.lineas.map((l) => t.get(docClub("proshop_productos", l.productoId))));
+    let coste = 0, sinCoste = 0;
+    ped.lineas.forEach((l, i) => {
+      const p = prods[i].exists() ? prods[i].data() : null;
+      if (p) t.update(prods[i].ref, { stockActual: increment(-l.cantidad) });
+      t.set(doc(coleccionClub("proshop_movimientosStock")), { productoId: l.productoId, nombre: l.nombre, tipo: "venta_pedido", cantidad: -l.cantidad, pedido: numero, fecha: serverTimestamp() });
+      const c = Number(p?.precioCoste) || 0;
+      if (c > 0) coste += c * l.cantidad; else sinCoste++;
+    });
+    t.update(ref, { estado: "pagado", pagadoEn: serverTimestamp(), estadoEnvio: "por_preparar", margen: { costeNeto: r2(coste), lineasSinCoste: sinCoste } });
+  });
+}
+
+function PedidosWeb({ productos, clientes, ofertas, currentUser }) {
   const pedidos = usePedidosWeb();
+  const [nuevo, setNuevo] = useState(false);
+  const campanasPed = ofertas?.datos || [];
+  async function pagarManual(p) {
+    if (!confirm(`¿Te ha llegado el pago de ${euros(p.total)} (${nombreMetodoPedido(p.metodo)})? Se descontará el stock y ${p.cliente?.email ? "el cliente recibirá el email de confirmación" : "(el cliente no tiene email: no se le avisará)"}.`)) return;
+    try { await marcarPedidoManualPagado(p.id); } catch (e) { alert("No se pudo marcar pagado: " + (e?.message || e)); }
+  }
+  async function anularManual(p) {
+    if (!confirm(`¿Anular el pedido ${p.numero}? No se toca el stock.`)) return;
+    try { await updateDoc(doc(db, "tienda_pedidos", p.id), { estado: "anulado", anuladoEn: serverTimestamp() }); setAbierto(null); } catch (e) { alert("No se pudo anular: " + (e?.message || e)); }
+  }
   const [filtro, setFiltro] = useState("pendientes");
   const [abierto, setAbierto] = useState(null);
   const [seguimiento, setSeguimiento] = useState("");
@@ -4736,7 +4920,8 @@ function PedidosWeb() {
     listos: { label: "Enviados / para recoger", f: (p) => p.estado === "pagado" && ["enviado", "listo_recogida"].includes(p.estadoEnvio) },
     entregados: { label: "Entregados", f: (p) => p.estado === "pagado" && p.estadoEnvio === "entregado" },
     todos: { label: "Todos los pagados", f: (p) => p.estado === "pagado" },
-    fallidos: { label: "Sin pagar / fallidos", f: (p) => p.estado !== "pagado" },
+    fallidos: { label: "Sin pagar / fallidos", f: (p) => p.estado !== "pagado" && p.estado !== "anulado" },
+    anulados: { label: "Anulados", f: (p) => p.estado === "anulado" },
   };
   const lista = pedidos.datos.filter(filtros[filtro].f);
   const cuenta = (k) => pedidos.datos.filter(filtros[k].f).length;
@@ -4768,7 +4953,10 @@ function PedidosWeb() {
 
   return (
     <div>
-      <Cabecera titulo="Pedidos web" subtitulo="Pedidos de la tienda online shopgolf.eu, pagados con tarjeta o Bizum." />
+      <Cabecera titulo="Pedidos web" subtitulo="Pedidos de shopgolf.eu y los que creas tú (WhatsApp, teléfono…).">
+        <BotonPrimario icon={Plus} onClick={() => setNuevo(true)}>Nuevo pedido</BotonPrimario>
+      </Cabecera>
+      <NuevoPedidoManual open={nuevo} onClose={(n) => { setNuevo(false); if (n) { setFiltro("fallidos"); } }} productos={productos} clientes={clientes} campanas={campanasPed} currentUser={currentUser} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
         <TarjetaStat titulo="Pendientes de preparar" valor={cuenta("pendientes")} subtitulo="Pagados y sin enviar" Icon={Package} />
@@ -4806,7 +4994,8 @@ function PedidosWeb() {
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {p.modo === "pruebas" && <Badge tone="ambar">PRUEBA</Badge>}
-                    {p.estado !== "pagado" ? <Badge tone="rojo">{p.estado === "pendiente_pago" ? "Sin pagar" : "Pago fallido"}</Badge> : <Badge tone={est.tone}>{est.label}</Badge>}
+                    {p.origen === "manual" && <Badge tone="dorado">{p.canal || "Manual"}</Badge>}
+                    {p.estado !== "pagado" ? <Badge tone={p.estado === "anulado" ? "neutral" : "rojo"}>{p.estado === "pendiente_pago" ? "Sin pagar" : p.estado === "anulado" ? "Anulado" : "Pago fallido"}</Badge> : <Badge tone={est.tone}>{est.label}</Badge>}
                     {p.estado === "pagado" && bajoPedido && p.estadoEnvio === "por_preparar" && <Badge tone="rojo">Pedir al proveedor</Badge>}
                   </div>
                   <div className="text-lg font-semibold min-w-[90px] text-right" style={{ color: PRIMARY }}>{euros(p.total)}</div>
@@ -4822,7 +5011,8 @@ function PedidosWeb() {
           <div className="text-sm">
             <div className="flex flex-wrap gap-2 mb-5">
               {ped.modo === "pruebas" && <Badge tone="ambar">PRUEBA (sin dinero real)</Badge>}
-              <Badge>{ped.metodo === "bizum" ? "Bizum" : "Tarjeta"}</Badge>
+              <Badge>{nombreMetodoPedido(ped.metodo)}</Badge>
+              {ped.origen === "manual" && <Badge tone="dorado">Pedido manual · {ped.canal}</Badge>}
               <Badge>{ped.entrega === "recogida" ? "Recogida en club" : "Envío a domicilio"}</Badge>
               {ped.estado === "pagado" && <Badge tone={ESTADOS_ENVIO[ped.estadoEnvio || "por_preparar"].tone}>{ESTADOS_ENVIO[ped.estadoEnvio || "por_preparar"].label}</Badge>}
             </div>
@@ -4871,6 +5061,13 @@ function PedidosWeb() {
               </p>
             )}
 
+            {ped.origen === "manual" && ped.estado === "pendiente_pago" && (
+              <div className="border-t border-[#E5E7EB] pt-5 mb-4 flex flex-wrap gap-2 items-center">
+                <BotonPrimario icon={Banknote} onClick={() => pagarManual(ped)}>Marcar pagado</BotonPrimario>
+                <BotonSecundario icon={X} onClick={() => anularManual(ped)}>Anular pedido</BotonSecundario>
+                <span className="text-xs text-[#4B5563]">Pago previsto: {nombreMetodoPedido(ped.metodo)}</span>
+              </div>
+            )}
             {ped.estado === "pagado" && (
               <div className="border-t border-[#E5E7EB] pt-5">
                 <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#4B5563] mb-3">Cambiar estado</h3>
@@ -7806,7 +8003,7 @@ function AppProshop({ currentUser, userRole }) {
           {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} empleados={empleados} />}
           {vista === "pendientes" && <VentasPendientes ventas={ventas} />}
           {vista === "clientes" && <Clientes clientes={clientes} ventas={ventas} userRole={userRole} />}
-          {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb />}
+          {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb productos={productos} clientes={clientes} ofertas={ofertas} currentUser={currentUser} />}
           {vista === "bonos" && <BonosRegalo bonos={bonos} clientes={clientes} esSuper={ROLES_BONOS.includes(userRole)} />}
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
           {vista === "productos" && <Productos productos={productos} categorias={categorias} ofertas={ofertas} />}
