@@ -112,6 +112,12 @@ service cloud.firestore {
         && request.resource.data.estado == 'pendiente_pago';
       allow delete: if false;
     }
+    // — Clientes de la tienda antigua (shopgolf.es), importados el 17-12-2026 —
+    // Solo los lee el superadmin desde el Proshop. Nadie los escribe desde las apps.
+    match /tienda_clientes_antiguos/{emailId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
     // — Colecciones de Academia — requieren sesión Y pertenecer al club —
     match /academia/{docId} {
       allow read, write: if isSuperAdmin() || miClub();

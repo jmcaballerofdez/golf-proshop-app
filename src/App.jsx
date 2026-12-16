@@ -647,6 +647,7 @@ const NAV_GROUPS = [
   ]},
   { label: "Tienda online", items: [
     { id: "pedidos_web", label: "Pedidos web", Icon: ShoppingCart, soloSuper: true },
+    { id: "clientes_web", label: "Clientes web", Icon: Contact, soloSuper: true },
   ]},
   { label: "Catálogo", items: [
     { id: "productos", label: "Productos", Icon: Package },
@@ -5017,6 +5018,59 @@ async function marcarPedidoManualPagado(numero) {
   });
 }
 
+// ─── Clientes web: los clientes de shopgolf.es (importados) y las cuentas ya creadas en shopgolf.eu ───
+function ClientesWeb() {
+  const [antiguos, setAntiguos] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState("");
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    const unsub = onSnapshot(collection(db, "tienda_clientes_antiguos"), (snap) => {
+      setAntiguos(snap.docs.map((d) => ({ ...d.data(), id: d.id })));
+      setCargando(false);
+    }, (err) => { console.error("tienda_clientes_antiguos:", err); setError(err.message); setCargando(false); });
+    return () => unsub();
+  }, []);
+  const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const lista = useMemo(() => {
+    const palabras = norm(q).split(/\s+/).filter(Boolean);
+    return antiguos
+      .filter((c) => { const t = norm(`${c.nombre} ${c.email} ${c.telefono} ${c.ciudad}`); return palabras.every((w) => t.includes(w)); })
+      .sort((a, b) => norm(a.nombre).localeCompare(norm(b.nombre)));
+  }, [antiguos, q]);
+  const conDireccion = antiguos.filter((c) => c.direccion).length;
+  return (
+    <div>
+      <Cabecera titulo="Clientes web" subtitulo="Clientes de la tienda antigua (shopgolf.es). Pasan a la tienda nueva cuando crean su cuenta con el mismo email." />
+      {error && <div className="mb-4 p-4 rounded-xl bg-[#FBE9E7] text-[#C64B3F] text-sm">No se pueden leer los clientes: {error}. Falta publicar la regla de seguridad (ver instrucciones).</div>}
+      <div className="flex flex-wrap gap-3 mb-4 items-center">
+        <input className={inputCls + " max-w-sm"} placeholder="Buscar por nombre, email, teléfono o ciudad…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <span className="text-sm text-[#4B5563]">{cargando ? "Cargando…" : `${lista.length} de ${antiguos.length} clientes · ${conDireccion} con dirección`}</span>
+      </div>
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wider text-[#4B5563] border-b border-[#E5E7EB]">
+              <th className="px-4 py-3">Nombre</th><th className="px-4 py-3">Email</th><th className="px-4 py-3">Teléfono</th><th className="px-4 py-3">Dirección</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lista.map((c) => (
+              <tr key={c.id} className="border-b border-[#F3F4F6] last:border-0">
+                <td className="px-4 py-2.5 font-medium text-[#111827]">{c.nombre}</td>
+                <td className="px-4 py-2.5 text-[#4B5563]">{c.email}</td>
+                <td className="px-4 py-2.5 text-[#4B5563] whitespace-nowrap">{c.telefono}</td>
+                <td className="px-4 py-2.5 text-[#4B5563]">{c.direccion ? `${c.direccion}, ${c.cp} ${c.ciudad}` : "—"}</td>
+              </tr>
+            ))}
+            {!cargando && lista.length === 0 && <tr><td colSpan={4} className="px-4 py-8 text-center text-[#4B5563]">Ningún cliente coincide.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function PedidosWeb({ productos, clientes, ofertas, currentUser }) {
   const pedidos = usePedidosWeb();
   const [nuevo, setNuevo] = useState(false);
@@ -8182,6 +8236,7 @@ function AppProshop({ currentUser, userRole }) {
           {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} empleados={empleados} />}
           {vista === "pendientes" && <VentasPendientes ventas={ventas} />}
           {vista === "clientes" && <Clientes clientes={clientes} ventas={ventas} userRole={userRole} />}
+          {vista === "clientes_web" && userRole === "superadmin" && <ClientesWeb />}
           {vista === "pedidos_web" && userRole === "superadmin" && <PedidosWeb productos={productos} clientes={clientes} ofertas={ofertas} currentUser={currentUser} />}
           {vista === "bonos" && <BonosRegalo bonos={bonos} clientes={clientes} esSuper={ROLES_BONOS.includes(userRole)} />}
           {vista === "fichajes" && <Fichajes empleados={empleados} fichajes={fichajes} />}
