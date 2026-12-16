@@ -7268,7 +7268,6 @@ async function anularIngresoClase(id) {
 function Clases({ academia, tipos, userRole, currentUser, empleados }) {
   const esSuper = userRole === "superadmin";
   const [modalCobro, setModalCobro] = useState(false);
-  const [modalTipos, setModalTipos] = useState(false);
   const [periodo, setPeriodo] = useState("hoy");
   const hoy = fechaId();
   const mesIni = hoy.slice(0, 8) + "01";
@@ -7290,7 +7289,6 @@ function Clases({ academia, tipos, userRole, currentUser, empleados }) {
   return (
     <div>
       <Cabecera titulo="Clases" subtitulo="Cobro de clases y cursos. Cada cobro se apunta solo en Academia (ficha del alumno) y en Finanzas.">
-        {esSuper && <BotonSecundario icon={Settings2} onClick={() => setModalTipos(true)}>Tipos de clase y precios</BotonSecundario>}
         <BotonPrimario icon={GraduationCap} onClick={() => setModalCobro(true)}>Cobrar clase</BotonPrimario>
       </Cabecera>
 
@@ -7301,6 +7299,8 @@ function Clases({ academia, tipos, userRole, currentUser, empleados }) {
         {esSuper && <Kpi titulo="Cobrado este mes" valor={euros(sumar(delMes))} detalle={`${delMes.length} cobro(s)`} />}
         {esSuper && <Kpi titulo="Desde el Proshop (mes)" valor={euros(sumar(delMes.filter((i) => i.origen === "proshop")))} detalle="El resto se cobró en Academia" />}
       </div>
+
+      {esSuper && <ListaTiposClase tipos={tipos} />}
 
       {esSuper && (
         <div className="flex flex-wrap gap-2 mb-4">
@@ -7339,7 +7339,6 @@ function Clases({ academia, tipos, userRole, currentUser, empleados }) {
       </Tarjeta>
 
       <ModalCobroClase open={modalCobro} onClose={() => setModalCobro(false)} tipos={tipos} academia={academia} currentUser={currentUser} empleados={empleados} />
-      {esSuper && <ModalTiposClase open={modalTipos} onClose={() => setModalTipos(false)} tipos={tipos} />}
     </div>
   );
 }
@@ -7428,44 +7427,99 @@ function ModalCobroClase({ open, onClose, tipos, academia, currentUser, empleado
   );
 }
 
-function ModalTiposClase({ open, onClose, tipos }) {
-  const [filas, setFilas] = useState([]);
+async function guardarTiposClase(lista) {
+  const limpias = lista.filter((f) => String(f.nombre || "").trim()).map((f) => ({
+    id: f.id || "t-" + idCorto(), nombre: String(f.nombre).trim(), precio: numES(f.precio),
+    precioOtros: String(f.precioOtros ?? "").trim() ? numES(f.precioOtros) : "", numClases: String(f.numClases ?? "").trim() ? Number(f.numClases) || "" : "",
+    ivaPct: String(f.ivaPct ?? "").trim() === "" ? 21 : Number(String(f.ivaPct).replace(",", ".")) || 0, activo: f.activo !== false,
+  }));
+  await guardarDocId("proshop_config", "tipos-clase", { tipos: limpias, actualizado: serverTimestamp() });
+}
+
+// Tipos de clase visibles en la página de Clases, con Editar en cada uno (solo José).
+function ListaTiposClase({ tipos }) {
+  const [editando, setEditando] = useState(null); // tipo en edición o {} para uno nuevo
+  async function cambiarActivo(t) {
+    try { await guardarTiposClase(tipos.map((x) => (x.id === t.id ? { ...x, activo: x.activo === false } : x))); }
+    catch (e) { alert("No se pudo guardar: " + (e?.message || e)); }
+  }
+  async function borrar(t) {
+    if (!confirm(`¿Borrar el tipo «${t.nombre}»? Los cobros ya hechos no cambian.`)) return;
+    try { await guardarTiposClase(tipos.filter((x) => x.id !== t.id)); }
+    catch (e) { alert("No se pudo borrar: " + (e?.message || e)); }
+  }
+  return (
+    <Tarjeta className="mb-6 overflow-hidden">
+      <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3 flex-wrap">
+        <div>
+          <h3 className="font-semibold text-[#111827]">Tipos de clase y precios</h3>
+          <p className="text-xs text-[#4B5563] mt-1">Precio en metálico y precio con tarjeta, Bizum o transferencia. Pulsa Editar para cambiar cualquiera.</p>
+        </div>
+        <BotonSecundario icon={Plus} onClick={() => setEditando({})}>Nuevo tipo</BotonSecundario>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-xs text-[#4B5563] bg-[#F9FAFB] border-y border-[#E5E7EB]"><tr>
+            <th className="px-4 py-2.5 text-left font-semibold">Tipo</th>
+            <th className="px-4 py-2.5 text-right font-semibold">Metálico</th>
+            <th className="px-4 py-2.5 text-right font-semibold">Otros pagos</th>
+            <th className="px-4 py-2.5 text-right font-semibold">Nº clases</th>
+            <th className="px-4 py-2.5 text-right font-semibold">IVA</th>
+            <th className="px-4 py-2.5 text-left font-semibold">Estado</th>
+            <th />
+          </tr></thead>
+          <tbody>
+            {tipos.map((t) => (
+              <tr key={t.id} className={cx("border-b border-[#F0F1F3] last:border-0", t.activo === false && "opacity-50")}>
+                <td className="px-4 py-2.5 font-medium text-[#111827]">{t.nombre}</td>
+                <td className={cx("px-4 py-2.5 text-right whitespace-nowrap", !numES(t.precio) && "text-[#C64B3F] font-semibold")}>{numES(t.precio) ? euros(t.precio) : "Sin precio"}</td>
+                <td className="px-4 py-2.5 text-right whitespace-nowrap">{numES(t.precioOtros) ? euros(t.precioOtros) : "Igual"}</td>
+                <td className="px-4 py-2.5 text-right">{t.numClases || "—"}</td>
+                <td className="px-4 py-2.5 text-right">{Number(t.ivaPct ?? 21)} %</td>
+                <td className="px-4 py-2.5"><button onClick={() => cambiarActivo(t)} title="Pulsa para activar o desactivar"><Badge tone={t.activo === false ? "neutral" : "verde"}>{t.activo === false ? "Desactivado" : "Activo"}</Badge></button></td>
+                <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                  <button onClick={() => setEditando(t)} className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-[#E5E7EB] hover:bg-[#F3F4F6] mr-1"><Pencil size={13} /> Editar</button>
+                  <button onClick={() => borrar(t)} title="Borrar tipo" className="p-1.5 rounded-lg text-[#4B5563] hover:text-[#C64B3F] hover:bg-[#FBE9E7]"><Trash2 size={15} /></button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <ModalEditarTipoClase tipo={editando} tipos={tipos} onClose={() => setEditando(null)} />
+    </Tarjeta>
+  );
+}
+
+function ModalEditarTipoClase({ tipo, tipos, onClose }) {
+  const [f, setF] = useState({});
   const [guardando, setGuardando] = useState(false);
-  useEffect(() => { if (open) setFilas(tipos.map((t) => ({ ...t, precio: String(t.precio ?? "").replace(".", ","), precioOtros: String(t.precioOtros ?? "").replace(".", ",") }))); }, [open]);
-  const cambiar = (i, k, v) => setFilas((fs) => fs.map((f, j) => (j === i ? { ...f, [k]: v } : f)));
+  const nuevo = !!tipo && !tipo.id;
+  useEffect(() => {
+    if (tipo) setF({ nombre: tipo.nombre || "", precio: String(tipo.precio ?? "").replace(".", ","), precioOtros: String(tipo.precioOtros ?? "").replace(".", ","), numClases: String(tipo.numClases ?? ""), ivaPct: String(tipo.ivaPct ?? 21), activo: tipo.activo !== false });
+  }, [tipo]);
+  const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
   async function guardar() {
-    const limpias = filas.filter((f) => String(f.nombre || "").trim()).map((f) => ({
-      id: f.id || "t-" + idCorto(), nombre: String(f.nombre).trim(), precio: numES(f.precio),
-      precioOtros: String(f.precioOtros ?? "").trim() ? numES(f.precioOtros) : "", numClases: String(f.numClases ?? "").trim() ? Number(f.numClases) || "" : "",
-      ivaPct: Number(f.ivaPct ?? 21) || 0, activo: f.activo !== false,
-    }));
+    if (!String(f.nombre || "").trim()) return alert("Pon un nombre al tipo de clase.");
+    const item = { ...f, id: tipo.id || "t-" + idCorto() };
+    const lista = nuevo ? [...tipos, item] : tipos.map((x) => (x.id === tipo.id ? item : x));
     setGuardando(true);
-    try { await guardarDocId("proshop_config", "tipos-clase", { tipos: limpias, actualizado: serverTimestamp() }); onClose(); }
+    try { await guardarTiposClase(lista); onClose(); }
     catch (e) { alert("No se pudo guardar: " + (e?.message || e)); }
     setGuardando(false);
   }
   return (
-    <Modal open={open} onClose={onClose} title="Tipos de clase y precios" wide>
-      <p className="text-xs text-[#4B5563] mb-4">«Precio» es en metálico. «Precio otros pagos» se aplica a tarjeta, Bizum y transferencia (déjalo vacío si es el mismo). Desmarca «Activo» para ocultar un tipo sin borrarlo.</p>
-      <div className="space-y-3">
-        {filas.map((f, i) => (
-          <div key={f.id || i} className="border border-[#E5E7EB] rounded-xl p-3">
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-2 items-end">
-              <label className="col-span-2 text-xs font-medium">Nombre<input className={inputCls} value={f.nombre} onChange={(e) => cambiar(i, "nombre", e.target.value)} /></label>
-              <label className="text-xs font-medium">Precio (€)<input className={inputCls} inputMode="decimal" value={f.precio} onChange={(e) => cambiar(i, "precio", e.target.value)} /></label>
-              <label className="text-xs font-medium">Precio otros pagos<input className={inputCls} inputMode="decimal" value={f.precioOtros} onChange={(e) => cambiar(i, "precioOtros", e.target.value)} /></label>
-              <label className="text-xs font-medium">Nº clases<input className={inputCls} inputMode="numeric" value={f.numClases ?? ""} onChange={(e) => cambiar(i, "numClases", e.target.value)} /></label>
-              <label className="text-xs font-medium">IVA %<input className={inputCls} inputMode="numeric" value={f.ivaPct ?? 21} onChange={(e) => cambiar(i, "ivaPct", e.target.value)} /></label>
-            </div>
-            <div className="flex items-center justify-between mt-2">
-              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.activo !== false} onChange={(e) => cambiar(i, "activo", e.target.checked)} /> Activo</label>
-              <button onClick={() => setFilas((fs) => fs.filter((_, j) => j !== i))} className="text-xs text-[#C64B3F] flex items-center gap-1"><Trash2 size={13} /> Quitar</button>
-            </div>
-          </div>
-        ))}
+    <Modal open={!!tipo} onClose={onClose} title={nuevo ? "Nuevo tipo de clase" : "Editar tipo de clase"}>
+      <Field label="Nombre"><input className={inputCls} value={f.nombre || ""} onChange={(e) => set("nombre", e.target.value)} placeholder="Ej.: Curso HCP (A–E)" /></Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Precio en metálico (€)"><input className={inputCls} inputMode="decimal" value={f.precio || ""} onChange={(e) => set("precio", e.target.value)} /></Field>
+        <Field label="Precio tarjeta, Bizum o transf. (€)"><input className={inputCls} inputMode="decimal" value={f.precioOtros || ""} onChange={(e) => set("precioOtros", e.target.value)} placeholder="Vacío = el mismo" /></Field>
+        <Field label="Nº de clases"><input className={inputCls} inputMode="numeric" value={f.numClases || ""} onChange={(e) => set("numClases", e.target.value)} placeholder="Opcional" /></Field>
+        <Field label="IVA (%)"><input className={inputCls} inputMode="decimal" value={f.ivaPct ?? ""} onChange={(e) => set("ivaPct", e.target.value)} /></Field>
       </div>
-      <div className="flex justify-between mt-5">
-        <BotonSecundario icon={Plus} onClick={() => setFilas((fs) => [...fs, { id: "t-" + idCorto(), nombre: "", precio: "", precioOtros: "", numClases: "", ivaPct: 21, activo: true }])}>Añadir tipo</BotonSecundario>
+      <label className="flex items-center gap-2 text-sm mb-4"><input type="checkbox" checked={f.activo !== false} onChange={(e) => set("activo", e.target.checked)} /> Activo (sale al cobrar)</label>
+      <div className="flex justify-end gap-2">
+        <BotonSecundario onClick={onClose}>Cancelar</BotonSecundario>
         <BotonPrimario icon={null} onClick={guardar} disabled={guardando}>{guardando ? "Guardando…" : "Guardar"}</BotonPrimario>
       </div>
     </Modal>
