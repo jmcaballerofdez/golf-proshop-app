@@ -5570,13 +5570,14 @@ function ModalAcceso({ open, onClose, empleado }) {
   const [hecho, setHecho] = useState(false);
   const [enlace, setEnlace] = useState("");
   const [copiado, setCopiado] = useState(false);
+  const [cuentaExiste, setCuentaExiste] = useState(false);
 
   useEffect(() => {
     if (open) {
       setEmail(empleado?.email || ""); setPassword(""); setRolAcceso(empleado?.rolAcceso || "proshop");
-      setError(""); setHecho(false); setEnlace(""); setCopiado(false);
+      setError(""); setHecho(false); setEnlace(""); setCopiado(false); setCuentaExiste(false);
     }
-  }, [open, empleado]);
+  }, [open, empleado?.id]);
 
   if (!open) return null;
 
@@ -5591,7 +5592,7 @@ function ModalAcceso({ open, onClose, empleado }) {
       await actualizarDoc("proshop_empleados", empleado.id, { email, authUid: uid, rolAcceso });
       setHecho(true);
     } catch (err) {
-      if (err?.code === "auth/email-already-in-use") setError("Ya existe una cuenta con ese email.");
+      if (err?.code === "auth/email-already-in-use") { setError("Ya existe una cuenta con ese email. Puedes enlazarla a esta ficha y darle un enlace para que cree su contraseña."); setCuentaExiste(true); }
       else setError("No se pudo crear el acceso. Inténtalo de nuevo.");
     }
     setCargando(false);
@@ -5616,6 +5617,25 @@ function ModalAcceso({ open, onClose, empleado }) {
     }
     setCargando(false);
   }
+  // La cuenta ya existe en Firebase (creada en otra app): la enlaza a esta ficha y genera el enlace de contraseña.
+  async function enlazarExistente() {
+    setError("");
+    if (!/^\S+@\S+\.\S+$/.test(email)) { setError("Introduce un email válido."); return; }
+    setCargando(true);
+    try {
+      const r = await httpsCallable(getFunctions(app, "europe-southwest1"), "enlaceRestablecerPassword")({ email });
+      const uid = r.data.uid;
+      const previo = await getDoc(docUsuario(uid));
+      const rolPrevio = previo.exists() ? previo.data().role : null;
+      if (rolPrevio && rolPrevio !== rolAcceso && !window.confirm(`Esta cuenta ya tiene el rol «${rolPrevio}». ¿Cambiarlo a «${rolAcceso}»?`)) { setCargando(false); return; }
+      await setDoc(docUsuario(uid), { email, role: rolAcceso, empleadoId: empleado.id, nombre: empleado.nombre }, { merge: true });
+      await actualizarDoc("proshop_empleados", empleado.id, { email, authUid: uid, rolAcceso });
+      setEnlace(r.data.enlace); setCopiado(false); setCuentaExiste(false); setError("");
+    } catch (e) {
+      setError(e?.code === "functions/not-found" ? "No existe ninguna cuenta con ese email." : "No se pudo enlazar la cuenta. Inténtalo de nuevo.");
+    }
+    setCargando(false);
+  }
   async function copiarEnlace() {
     try { await navigator.clipboard.writeText(enlace); setCopiado(true); }
     catch { setError("No se pudo copiar. Selecciona el enlace y cópialo a mano."); }
@@ -5624,6 +5644,17 @@ function ModalAcceso({ open, onClose, empleado }) {
     const texto = `Hola ${empleado.nombre}, este es el enlace para crear tu contraseña del Proshop (caduca en 1 hora): ${enlace}`;
     window.open("https://wa.me/?text=" + encodeURIComponent(texto), "_blank");
   }
+
+  const bloqueEnlace = enlace ? (
+    <div className="mt-3">
+      <p className="text-xs text-[#4B5563] mb-2">Enlace listo. Caduca en 1 hora y solo sirve una vez.</p>
+      <input readOnly className={inputCls} value={enlace} onFocus={(e) => e.target.select()} />
+      <div className="flex flex-wrap gap-2 mt-2">
+        <BotonPrimario icon={Copy} onClick={copiarEnlace}>{copiado ? "¡Copiado!" : "Copiar enlace"}</BotonPrimario>
+        <BotonSecundario icon={MessageCircle} onClick={enviarPorWhatsApp}>Enviar por WhatsApp</BotonSecundario>
+      </div>
+    </div>
+  ) : null;
 
   return (
     <Modal open={open} onClose={onClose} title={yaTieneAcceso ? "Acceso de " + empleado.nombre : "Crear acceso para " + empleado?.nombre}>
@@ -5639,15 +5670,7 @@ function ModalAcceso({ open, onClose, empleado }) {
           <div className="mt-4 pt-4 border-t border-[#E5E7EB]">
             <p className="text-xs text-[#4B5563] mb-2">¿No le llega el email (por ejemplo con Hotmail)? Genera el enlace y mándaselo tú por WhatsApp. Caduca en 1 hora.</p>
             <BotonSecundario icon={KeyRound} onClick={generarEnlace}>{cargando ? "Generando…" : "Generar enlace para crear contraseña"}</BotonSecundario>
-            {enlace && (
-              <div className="mt-3">
-                <input readOnly className={inputCls} value={enlace} onFocus={(e) => e.target.select()} />
-                <div className="flex flex-wrap gap-2 mt-2">
-                  <BotonPrimario icon={Copy} onClick={copiarEnlace}>{copiado ? "¡Copiado!" : "Copiar enlace"}</BotonPrimario>
-                  <BotonSecundario icon={MessageCircle} onClick={enviarPorWhatsApp}>Enviar por WhatsApp</BotonSecundario>
-                </div>
-              </div>
-            )}
+            {bloqueEnlace}
           </div>
           {error && <p className="text-sm text-red-600 mt-3">{error}</p>}
         </div>
@@ -5666,7 +5689,12 @@ function ModalAcceso({ open, onClose, empleado }) {
             </select>
           </Field>
           {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
-          <BotonPrimario icon={UserPlus} onClick={crear} disabled={cargando}>{cargando ? "Creando…" : "Crear acceso"}</BotonPrimario>
+          {cuentaExiste ? (
+            <BotonPrimario icon={KeyRound} onClick={enlazarExistente} disabled={cargando}>{cargando ? "Enlazando…" : "Enlazar cuenta y generar enlace"}</BotonPrimario>
+          ) : (
+            <BotonPrimario icon={UserPlus} onClick={crear} disabled={cargando}>{cargando ? "Creando…" : "Crear acceso"}</BotonPrimario>
+          )}
+          {bloqueEnlace}
         </div>
       )}
     </Modal>
