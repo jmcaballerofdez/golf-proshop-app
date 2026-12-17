@@ -5568,11 +5568,13 @@ function ModalAcceso({ open, onClose, empleado }) {
   const [error, setError] = useState("");
   const [cargando, setCargando] = useState(false);
   const [hecho, setHecho] = useState(false);
+  const [enlace, setEnlace] = useState("");
+  const [copiado, setCopiado] = useState(false);
 
   useEffect(() => {
     if (open) {
       setEmail(empleado?.email || ""); setPassword(""); setRolAcceso(empleado?.rolAcceso || "proshop");
-      setError(""); setHecho(false);
+      setError(""); setHecho(false); setEnlace(""); setCopiado(false);
     }
   }, [open, empleado]);
 
@@ -5602,6 +5604,27 @@ function ModalAcceso({ open, onClose, empleado }) {
     setCargando(false);
   }
 
+  // Enlace para que el empleado cree su contraseña, para mandárselo por WhatsApp
+  // (útil cuando el email de recuperación no le llega, p. ej. con Hotmail).
+  async function generarEnlace() {
+    setCargando(true); setError(""); setEnlace(""); setCopiado(false);
+    try {
+      const r = await httpsCallable(getFunctions(app, "europe-southwest1"), "enlaceRestablecerPassword")({ email: empleado.email });
+      setEnlace(r.data.enlace);
+    } catch (e) {
+      setError(e?.code === "functions/not-found" ? "No existe ninguna cuenta con ese email." : "No se pudo generar el enlace. Inténtalo de nuevo.");
+    }
+    setCargando(false);
+  }
+  async function copiarEnlace() {
+    try { await navigator.clipboard.writeText(enlace); setCopiado(true); }
+    catch { setError("No se pudo copiar. Selecciona el enlace y cópialo a mano."); }
+  }
+  function enviarPorWhatsApp() {
+    const texto = `Hola ${empleado.nombre}, este es el enlace para crear tu contraseña del Proshop (caduca en 1 hora): ${enlace}`;
+    window.open("https://wa.me/?text=" + encodeURIComponent(texto), "_blank");
+  }
+
   return (
     <Modal open={open} onClose={onClose} title={yaTieneAcceso ? "Acceso de " + empleado.nombre : "Crear acceso para " + empleado?.nombre}>
       {yaTieneAcceso ? (
@@ -5613,6 +5636,19 @@ function ModalAcceso({ open, onClose, empleado }) {
           ) : (
             <BotonSecundario icon={Mail} onClick={enviarReset}>{cargando ? "Enviando…" : "Enviarle enlace para restablecer contraseña"}</BotonSecundario>
           )}
+          <div className="mt-4 pt-4 border-t border-[#E5E7EB]">
+            <p className="text-xs text-[#4B5563] mb-2">¿No le llega el email (por ejemplo con Hotmail)? Genera el enlace y mándaselo tú por WhatsApp. Caduca en 1 hora.</p>
+            <BotonSecundario icon={KeyRound} onClick={generarEnlace}>{cargando ? "Generando…" : "Generar enlace para crear contraseña"}</BotonSecundario>
+            {enlace && (
+              <div className="mt-3">
+                <input readOnly className={inputCls} value={enlace} onFocus={(e) => e.target.select()} />
+                <div className="flex flex-wrap gap-2 mt-2">
+                  <BotonPrimario icon={Copy} onClick={copiarEnlace}>{copiado ? "¡Copiado!" : "Copiar enlace"}</BotonPrimario>
+                  <BotonSecundario icon={MessageCircle} onClick={enviarPorWhatsApp}>Enviar por WhatsApp</BotonSecundario>
+                </div>
+              </div>
+            )}
+          </div>
           {error && <p className="text-sm text-red-600 mt-3">{error}</p>}
         </div>
       ) : (
