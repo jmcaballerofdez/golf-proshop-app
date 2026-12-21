@@ -2359,7 +2359,8 @@ function htmlFactura(v, f) {
   const conDto = (v.items || []).some((it) => dtoLinea(it) > 0.004);
   const lineas = (v.items || []).map((it) => {
     const dto = dtoLinea(it), fIVA = 1 + (Number(it.porcentajeIVA) || 0) / 100, cant = Number(it.cantidad) || 1;
-    const dtoBase = dto / fIVA, precioAntes = (Number(it.baseImponible) || 0) / cant + dtoBase / cant;
+    // Se redondea el precio y el dto. sale por diferencia, para que cant × precio − dto = base al céntimo.
+    const base = r2(it.baseImponible), precioAntes = r2(base / cant + dto / fIVA / cant), dtoBase = r2(precioAntes * cant - base);
     const pct = dto / (((Number(it.subtotal) || 0) + dto) || 1) * 100;
     const motivo = [it.campanaNombre, it.ajusteManual ? "dto. manual" : ""].filter(Boolean).join(" + ");
     const celdaDto = conDto ? `<td class="n">${dto > 0.004 ? `-${eurH(dtoBase)}<br><small>(-${pctTxt(pct)})</small>` : "—"}</td>` : "";
