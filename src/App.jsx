@@ -2377,7 +2377,7 @@ function htmlFactura(v, f) {
   .res{display:flex;justify-content:flex-end;margin-top:16px;gap:20px}.res table{width:auto;min-width:260px}.total td{font-size:16px;font-weight:800;color:#2563EB;border-top:2px solid #111827}
   .nota{margin-top:22px;font-size:11px;color:#4B5563;border-left:3px solid #2563EB;padding-left:10px}.pie{margin-top:30px;font-size:10px;color:#6B7280;text-align:center}
   small{font-size:10px}.g{color:#6B7280}
-  .btn{position:fixed;top:12px;right:12px;padding:8px 14px;background:#2563EB;color:#fff;border:0;border-radius:6px}@media print{.btn{display:none}body{padding:0}}</style></head><body>
+  .btn{position:fixed;top:12px;right:12px;padding:8px 14px;background:#2563EB;color:#fff;border:0;border-radius:6px}@media screen{body{padding-top:64px}}@media print{.btn{display:none}body{padding:0}}</style></head><body>
   <button class="btn" onclick="print()">Imprimir / Guardar PDF</button>
   <div class="top"><div class="marca">${escH(f.nombreComercial)}<small>Proshop · Golf Ciudad Real</small></div>
   <div class="doc"><h1>FACTURA</h1><p>Nº <b>${escH(fa.numero)}</b></p><p>Fecha de expedición: ${new Date(fa.fecha + "T12:00:00").toLocaleDateString("es-ES")}</p><p>Fecha de la operación: ${d.toLocaleDateString("es-ES")}</p></div></div>
