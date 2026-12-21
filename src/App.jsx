@@ -2257,31 +2257,43 @@ function Productos({ productos, categorias, ofertas }) {
 //  · Los documentos ya emitidos conservan su número (no se renumera nada).
 //  · Los datos fiscales del emisor se configuran una vez (solo superadmin).
 // ═══════════════════════════════════════════════════════════════════
-// tipo: "ticket" | "factura". La serie y el año salen de la fecha del documento.
+// tipo: "ticket" | "factura" | "devolucion" | "rectificativa". La serie y el año salen de la fecha del documento.
 async function siguienteNumeroDoc(tipo, fecha = new Date()) {
+  return (await siguientesNumerosDoc([tipo], fecha))[0];
+}
+// Varios números a la vez (p. ej. ticket R + factura rectificativa) en UNA transacción:
+// o se asignan todos o ninguno. Devuelve los números en el mismo orden que los tipos.
+async function siguientesNumerosDoc(tipos, fecha = new Date()) {
   const anio = fecha.getFullYear();
-  const serie = serieDoc(tipo, anio);
-  const ref = contadorRef(serie, anio);
-  const n = await runTransaction(db, async (tx) => {
-    const s = await tx.get(ref);
-    const ultimo = s.exists() ? Number(s.data().ultimo) || 0 : 0;
-    const sig = Math.max(ultimo, minimoContador(serie, anio)) + 1;
-    tx.set(ref, datosContador(serie, anio, sig), { merge: true });
-    return sig;
+  const series = tipos.map((t) => serieDoc(t, anio));
+  const refs = series.map((serie) => contadorRef(serie, anio));
+  const ns = await runTransaction(db, async (tx) => {
+    const snaps = [];
+    for (const ref of refs) snaps.push(await tx.get(ref)); // primero todas las lecturas
+    return series.map((serie, i) => {
+      const s = snaps[i];
+      const ultimo = s.exists() ? Number(s.data().ultimo) || 0 : 0;
+      const sig = Math.max(ultimo, minimoContador(serie, anio)) + 1;
+      tx.set(refs[i], datosContador(serie, anio, sig), { merge: true });
+      return sig;
+    });
   });
-  return formatoNumeroDoc(serie, n, anio);
+  return series.map((serie, i) => formatoNumeroDoc(serie, ns[i], anio));
 }
 const ANIO_SERIES_SG = 2027; // desde el 1/1/2027: SG (facturas) y SGT (tickets)
 const ANIO_SERIE_CGB = 2026; // facturas de 2026: serie CGB (contador compartido con Finanzas)
 const MINIMO_CGB_2026 = 12;  // en CGB 2026 el último nº nunca baja de 12 (la siguiente es como poco la 13)
 // tipo "devolucion": tickets rectificativos (R2026-0001 hasta 2026; SGR0001-27 desde 2027).
-const serieDoc = (tipo, anio) => (tipo === "devolucion" ? (anio >= ANIO_SERIES_SG ? "SGR" : "R")
+// tipo "rectificativa": facturas rectificativas (CGBR0001-26 en 2026; SGFR0001-27 desde 2027),
+// con contador propio en proshop_config.
+const serieDoc = (tipo, anio) => (tipo === "rectificativa" ? (anio >= ANIO_SERIES_SG ? "SGFR" : "CGBR")
+  : tipo === "devolucion" ? (anio >= ANIO_SERIES_SG ? "SGR" : "R")
   : anio >= ANIO_SERIES_SG ? (tipo === "ticket" ? "SGT" : "SG")
   : tipo === "ticket" ? "T" : anio === ANIO_SERIE_CGB ? "CGB" : "F");
 function formatoNumeroDoc(serie, n, anio) {
   // Series antiguas (hasta 2026): T2026-000001 / F2026-0001.
   if (serie === "T" || serie === "F" || serie === "R") return `${serie}${anio}-${String(n).padStart(serie === "T" ? 6 : 4, "0")}`;
-  // Series nuevas: CGB0013-26 (facturas 2026) / SGT000001-27 / SG0001-27.
+  // Series nuevas: CGB0013-26 / CGBR0001-26 (2026) · SGT000001-27 / SG0001-27 / SGFR0001-27 (desde 2027).
   return `${serie}${String(n).padStart(serie === "SGT" ? 6 : 4, "0")}-${String(anio).slice(-2)}`;
 }
 // La serie CGB usa el contador de la app de Finanzas; las demás, el de proshop_config.
@@ -2344,7 +2356,7 @@ function htmlTicket(v, f) {
   <button class="btn" onclick="print()">Imprimir / PDF</button>
   <div class="c"><h1>${escH(f.nombreComercial)}</h1><div style="font-size:12px"><b>${escH(f.titular)}</b><br>NIF ${escH(f.nif || "—")}</div>
   <div style="margin-top:8px;font-size:12px"><div class="sub">Proshop · Golf Ciudad Real</div>${f.direccionTienda ? escH(f.direccionTienda) : ""}</div></div><hr>
-  <div class="c"><b>${esDevolucion(v) ? "FACTURA SIMPLIFICADA RECTIFICATIVA<br>(DEVOLUCIÓN)" : "FACTURA SIMPLIFICADA"}</b><br>Nº ${escH(v.numeroTicket)}<br>${d.toLocaleDateString("es-ES")} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}${esDevolucion(v) && v.devolucionDe ? `<br>Rectifica al nº ${escH(v.devolucionDe.numeroTicket)}${v.devolucionDe.factura ? " (factura " + escH(v.devolucionDe.factura) + ")" : ""}` : ""}${esDevolucion(v) && v.motivoDevolucion ? `<br>Motivo: ${escH(v.motivoDevolucion)}` : ""}</div><hr>
+  <div class="c"><b>${esDevolucion(v) ? "FACTURA SIMPLIFICADA RECTIFICATIVA<br>(DEVOLUCIÓN)" : "FACTURA SIMPLIFICADA"}</b><br>Nº ${escH(v.numeroTicket)}<br>${d.toLocaleDateString("es-ES")} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}${esDevolucion(v) && v.devolucionDe ? `<br>Rectifica al nº ${escH(v.devolucionDe.numeroTicket)}${v.devolucionDe.factura ? " (factura " + escH(v.devolucionDe.factura) + ")" : ""}` : ""}${esDevolucion(v) && v.motivoDevolucion ? `<br>Motivo: ${escH(v.motivoDevolucion)}` : ""}${esDevolucion(v) && v.facturaRectificativa ? `<br>Factura rectificativa nº ${escH(v.facturaRectificativa.numero)}` : ""}</div><hr>
   <table><tr><td><b>Ud</b></td><td><b>Artículo</b></td><td class="n"><b>Importe</b></td></tr>${lineas}</table><hr>
   ${ahorroTicket(v) > 0.004 ? `<table><tr><td>Descuentos aplicados</td><td class="n">-${eurH(ahorroTicket(v))}</td></tr></table>` : ""}<table><tr class="tot"><td>TOTAL</td><td class="n">${eurH(v.total)}</td></tr></table><div style="font-size:12px">IVA incluido</div><hr>
   <table><tr><td><b>Tipo</b></td><td class="n"><b>Base</b></td><td class="n"><b>Cuota</b></td></tr>${iva}</table><hr>
@@ -2390,6 +2402,46 @@ function htmlFactura(v, f) {
   <tr><td>Total base</td><td class="n" colspan="2">${eurH(v.baseImponibleTotal)}</td></tr><tr><td>Total IVA</td><td class="n" colspan="2">${eurH(v.cuotaIVATotal)}</td></tr>
   <tr class="total"><td>TOTAL FACTURA</td><td class="n" colspan="2">${eurH(v.total)}</td></tr></table></div>
   <div class="nota">Forma de pago: ${escH(textoPago(v))}.<br>Esta factura sustituye a la factura simplificada nº ${escH(v.numeroTicket)} de fecha ${d.toLocaleDateString("es-ES")}.</div>
+  <div class="pie">${escH(f.nombreComercial)} · ${escH(f.titular)} · NIF ${escH(f.nif)}${f.web ? " · " + escH(f.web) : ""}</div></body></html>`;
+}
+// Desglose de IVA cuadrado con los totales del documento: si el redondeo de las líneas
+// deja algún céntimo de diferencia, se ajusta en el tipo con más base.
+function desgloseIVACuadrado(v, base, cuota) {
+  const filas = desgloseIVA(v).map(([t, x]) => [t, { base: r2(x.base), cuota: r2(x.cuota) }]);
+  if (!filas.length) return filas;
+  const mayor = filas.reduce((m, f) => (Math.abs(f[1].base) > Math.abs(m[1].base) ? f : m), filas[0]);
+  mayor[1].base = r2(mayor[1].base + r2(base) - r2(filas.reduce((s, f) => s + f[1].base, 0)));
+  mayor[1].cuota = r2(mayor[1].cuota + r2(cuota) - r2(filas.reduce((s, f) => s + f[1].cuota, 0)));
+  return filas;
+}
+// FACTURA RECTIFICATIVA (documento A4). dev = registro de devolución con facturaRectificativa.
+function htmlFacturaRectificativa(dev, f) {
+  const fr = dev.facturaRectificativa, c = fr.cliente || {}, ra = fr.rectificaA || {};
+  const fechaTxt = (iso) => (iso ? new Date(iso + "T12:00:00").toLocaleDateString("es-ES") : "—");
+  const lineas = (dev.items || []).map((it) => `<tr><td>${escH(it.nombre)}</td><td class="n">${it.cantidad}</td><td class="n">${eurH(it.precioUnitarioSinIVA)}</td><td class="n">${eurH(it.baseImponible)}</td><td class="n">${Number(it.porcentajeIVA) || 0}%</td><td class="n">${eurH(it.cuotaIVA)}</td><td class="n"><b>${eurH(it.subtotal)}</b></td></tr>`).join("");
+  const iva = desgloseIVACuadrado(dev, fr.base, fr.cuota).map(([t, x]) => `<tr><td>${t}%</td><td class="n">${eurH(x.base)}</td><td class="n">${eurH(x.cuota)}</td></tr>`).join("");
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Factura rectificativa ${escH(fr.numero)}</title><style>
+  @page{size:A4;margin:16mm}body{font-family:"Helvetica Neue",Arial,sans-serif;color:#111827;font-size:12px;margin:0;padding:28px}
+  .top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #C64B3F;padding-bottom:14px}
+  .marca{font-size:24px;font-weight:800;letter-spacing:.5px}.marca small{display:block;font-size:10px;letter-spacing:3px;color:#6B7280;font-weight:600;text-transform:uppercase;margin-top:2px}
+  .doc{text-align:right}.doc h1{margin:0;font-size:22px;letter-spacing:3px;color:#C64B3F}.doc p{margin:3px 0;color:#4B5563}
+  .rect{margin-top:18px;border:1px solid #F3C5BF;background:#FBE9E7;border-radius:10px;padding:10px 14px;line-height:1.6}
+  .partes{display:flex;gap:20px;margin:18px 0 22px}.caja{flex:1;border:1px solid #DCE4EE;border-radius:10px;padding:12px 14px;line-height:1.5}.caja h3{margin:0 0 6px;font-size:10px;letter-spacing:2px;color:#6B7280;text-transform:uppercase}
+  table{width:100%;border-collapse:collapse}th{background:#111827;color:#fff;font-size:10.5px;text-align:left;padding:8px;font-weight:600}td{padding:8px;border-bottom:1px solid #E6ECF3}.n{text-align:right;white-space:nowrap}
+  .res{display:flex;justify-content:flex-end;margin-top:16px;gap:20px}.res table{width:auto;min-width:260px}.total td{font-size:16px;font-weight:800;color:#C64B3F;border-top:2px solid #111827}
+  .nota{margin-top:22px;font-size:11px;color:#4B5563;border-left:3px solid #C64B3F;padding-left:10px}.pie{margin-top:30px;font-size:10px;color:#6B7280;text-align:center}
+  .btn{position:fixed;top:12px;right:12px;padding:8px 14px;background:#2563EB;color:#fff;border:0;border-radius:6px}@media screen{body{padding-top:64px}}@media print{.btn{display:none}body{padding:0}}</style></head><body>
+  <button class="btn" onclick="print()">Imprimir / Guardar PDF</button>
+  <div class="top"><div class="marca">${escH(f.nombreComercial)}<small>Proshop · Golf Ciudad Real</small></div>
+  <div class="doc"><h1>FACTURA RECTIFICATIVA</h1><p>Nº <b>${escH(fr.numero)}</b></p><p>Fecha de expedición: ${fechaTxt(fr.fecha)}</p></div></div>
+  <div class="rect"><b>Rectifica a la factura Nº ${escH(ra.numero)} de fecha ${fechaTxt(ra.fecha)}</b><br>Motivo: ${escH(fr.motivo || "—")}<br><span style="color:#6B7280">Ticket de devolución ${escH(dev.numeroTicket)}${dev.devolucionDe?.numeroTicket ? ` · ticket original ${escH(dev.devolucionDe.numeroTicket)}` : ""}</span></div>
+  <div class="partes"><div class="caja"><h3>Emisor</h3>${emisorHTML(f)}${f.email ? "<br>" + escH(f.email) : ""}</div>
+  <div class="caja"><h3>Cliente</h3><b>${escH(c.nombre)}</b><br>NIF/CIF ${escH(c.nif)}<br>${escH(c.direccion)}<br>${escH([c.cp, c.ciudad].filter(Boolean).join(" "))}${c.email ? "<br>" + escH(c.email) : ""}</div></div>
+  <table><thead><tr><th>Concepto</th><th class="n">Cant.</th><th class="n">Precio s/IVA</th><th class="n">Base</th><th class="n">IVA</th><th class="n">Cuota</th><th class="n">Total</th></tr></thead><tbody>${lineas}</tbody></table>
+  <div class="res"><table><tr><th>Tipo IVA</th><th class="n">Base imponible</th><th class="n">Cuota</th></tr>${iva}
+  <tr><td>Total base</td><td class="n" colspan="2">${eurH(fr.base)}</td></tr><tr><td>Total IVA</td><td class="n" colspan="2">${eurH(fr.cuota)}</td></tr>
+  <tr class="total"><td>TOTAL RECTIFICADO</td><td class="n" colspan="2">${eurH(fr.total)}</td></tr></table></div>
+  <div class="nota">Factura rectificativa por devolución de mercancía. Los importes negativos minoran la factura rectificada.</div>
   <div class="pie">${escH(f.nombreComercial)} · ${escH(f.titular)} · NIF ${escH(f.nif)}${f.web ? " · " + escH(f.web) : ""}</div></body></html>`;
 }
 function textoTicket(v, f) {
@@ -2474,21 +2526,91 @@ async function usarBonosEnTicket(usos, numero, empleadoNombre) {
     return saldos;
   });
 }
+// Calcula qué se devuelve. uds[i] = unidades de la línea i. Si se devuelve la venta
+// COMPLETA de una vez (nada devuelto antes), los totales son exactamente los de la venta
+// original (sin diferencias de céntimos por el redondeo de cada línea).
+function calcularDevolucion(venta, uds) {
+  const items = venta.items || [];
+  const lineas = items.map((it, i) => {
+    const q = Number(uds[i]) || 0, c = Number(it.cantidad) || 1, k = q / c;
+    return { it, i, q, base: r2((Number(it.baseImponible) || 0) * k), cuota: r2((Number(it.cuotaIVA) || 0) * k), subtotal: r2((Number(it.subtotal) || 0) * k) };
+  }).filter((l) => l.q > 0);
+  const completa = items.length > 0 && !(venta.devoluciones || []).length
+    && items.every((it, i) => udsDevueltas(venta, i) === 0 && (Number(uds[i]) || 0) >= (Number(it.cantidad) || 0));
+  if (completa) return { lineas, completa, base: r2(venta.baseImponibleTotal), cuota: r2(venta.cuotaIVATotal), total: r2(venta.total) };
+  const base = r2(lineas.reduce((s, l) => s + l.base, 0)), cuota = r2(lineas.reduce((s, l) => s + l.cuota, 0));
+  return { lineas, completa, base, cuota, total: r2(base + cuota) };
+}
+// Registro de devolución (ticket R) que se guarda en proshop_ventas. Si la venta tiene
+// factura y llega numRect, lleva dentro su factura rectificativa (no hay segunda venta).
+function construirDevolucion({ venta, calc, numero, numRect, ahora, motivo, empleadoId, empleadoNombre, reparto, esPendiente }) {
+  const { lineas, base, cuota, total } = calc;
+  const conFactura = !!venta.factura?.numero && !!numRect;
+  return {
+    numeroTicket: numero, tipoDoc: "devolucion",
+    devolucionDe: { id: venta.id, numeroTicket: venta.numeroTicket, ...(venta.factura ? { factura: venta.factura.numero } : {}) },
+    ...(conFactura ? { facturaRectificativa: datosRectificativa(venta, numRect, ahora, motivo, { base, cuota, total }) } : {}),
+    motivoDevolucion: String(motivo || "").trim(),
+    empleadoId: empleadoId || "", empleadoNombre: empleadoNombre || "—",
+    metodoPago: esPendiente ? PENDIENTE_PAGO : [...new Set(reparto.map((p) => p.metodo))].join(" + "),
+    ...(esPendiente ? {} : { pagos: reparto.map((p) => ({ ...p, importe: -p.importe })) }),
+    ...(venta.clienteId ? { clienteId: venta.clienteId, clienteNombre: venta.clienteNombre || "", numeroSocio: venta.numeroSocio || "" } : {}),
+    baseImponibleTotal: -base, cuotaIVATotal: -cuota, total: -total,
+    items: lineas.map((l) => ({
+      productoId: l.it.productoId || "", nombre: l.it.nombre, cantidad: -l.q,
+      precioUnitarioSinIVA: Number(l.it.precioUnitarioSinIVA) || 0, porcentajeIVA: l.it.porcentajeIVA,
+      baseImponible: -l.base, cuotaIVA: -l.cuota, subtotal: -l.subtotal,
+    })),
+  };
+}
+// Factura rectificativa que se guarda dentro del registro de devolución. Importes en negativo.
+// cant = { base, cuota, total } en positivo (lo que se devuelve).
+function datosRectificativa(venta, numero, fecha, motivo, cant) {
+  return {
+    numero, fecha: fechaId(fecha), motivo: String(motivo || "").trim(),
+    rectificaA: { numero: venta.factura.numero, fecha: venta.factura.fecha || "" },
+    cliente: { ...(venta.factura.cliente || {}) },
+    base: -r2(cant.base), cuota: -r2(cant.cuota), total: -r2(cant.total),
+  };
+}
+// Emite la rectificativa de una devolución ya hecha (sin ella). Fecha de HOY. Solo añade
+// facturaRectificativa al registro de devolución: no toca caja, stock ni el ticket R.
+// En una transacción: si otra persona la emitió a la vez, no se duplica.
+async function emitirRectificativaPendiente(dev, original) {
+  const ahora = new Date(), anio = ahora.getFullYear();
+  const serie = serieDoc("rectificativa", anio), refC = contadorRef(serie, anio), refDev = docClub("proshop_ventas", dev.id);
+  // Si la devolución cubrió la venta entera, la rectificativa lleva los importes exactos de la factura.
+  const entera = original.estadoDevolucion === "total" && (original.devoluciones || []).length === 1 && original.devoluciones[0].id === dev.id;
+  const cant = entera
+    ? { base: r2(original.baseImponibleTotal), cuota: r2(original.cuotaIVATotal), total: r2(original.total) }
+    : { base: -r2(dev.baseImponibleTotal), cuota: -r2(dev.cuotaIVATotal), total: -r2(dev.total) };
+  return runTransaction(db, async (tx) => {
+    const sDev = await tx.get(refDev), sC = await tx.get(refC);
+    if (!sDev.exists()) throw new Error("No se encuentra la devolución.");
+    if (sDev.data().facturaRectificativa?.numero) throw new Error(`Ya tiene la factura rectificativa ${sDev.data().facturaRectificativa.numero}.`);
+    const sig = (sC.exists() ? Number(sC.data().ultimo) || 0 : 0) + 1;
+    const fr = datosRectificativa(original, formatoNumeroDoc(serie, sig, anio), ahora, dev.motivoDevolucion || "Devolución", cant);
+    tx.set(refC, datosContador(serie, anio, sig), { merge: true });
+    tx.update(refDev, { facturaRectificativa: fr });
+    return fr;
+  });
+}
 // Anula entera una venta pendiente de pago: ticket de anulación (serie de devoluciones),
 // la venta deja de deberse y el stock vuelve. Igual que «Anular» del historial.
 async function anularVentaPendiente(venta, motivo, empleado) {
   const items = venta.items || [];
-  const numero = await siguienteNumeroDoc("devolucion", new Date());
-  const lineas = items.map((it, i) => ({ it, i, q: udsPorDevolver(venta, i), c: Number(it.cantidad) || 1 })).filter((l) => l.q > 0)
-    .map((l) => ({ ...l, base: r2((Number(l.it.baseImponible) || 0) * l.q / l.c), cuota: r2((Number(l.it.cuotaIVA) || 0) * l.q / l.c), subtotal: r2((Number(l.it.subtotal) || 0) * l.q / l.c) }));
-  const base = r2(lineas.reduce((s, l) => s + l.base, 0)), cuota = r2(lineas.reduce((s, l) => s + l.cuota, 0));
+  const ahora = new Date();
+  const conFactura = !!venta.factura?.numero;
+  const [numero, numRect] = await siguientesNumerosDoc(conFactura ? ["devolucion", "rectificativa"] : ["devolucion"], ahora);
+  const { lineas, base, cuota, total } = calcularDevolucion(venta, items.map((_, i) => udsPorDevolver(venta, i)));
   const ref = await crearDoc("proshop_ventas", {
     numeroTicket: numero, tipoDoc: "devolucion",
-    devolucionDe: { id: venta.id, numeroTicket: venta.numeroTicket },
+    devolucionDe: { id: venta.id, numeroTicket: venta.numeroTicket, ...(conFactura ? { factura: venta.factura.numero } : {}) },
+    ...(conFactura ? { facturaRectificativa: datosRectificativa(venta, numRect, ahora, motivo, { base, cuota, total }) } : {}),
     motivoDevolucion: motivo, empleadoId: empleado?.id || "", empleadoNombre: empleado?.nombre || "—",
     metodoPago: PENDIENTE_PAGO,
     ...(venta.clienteId ? { clienteId: venta.clienteId, clienteNombre: venta.clienteNombre || "", numeroSocio: venta.numeroSocio || "" } : {}),
-    baseImponibleTotal: -base, cuotaIVATotal: -cuota, total: -r2(base + cuota),
+    baseImponibleTotal: -base, cuotaIVATotal: -cuota, total: -total,
     items: lineas.map((l) => ({ productoId: l.it.productoId || "", nombre: l.it.nombre, cantidad: -l.q, precioUnitarioSinIVA: Number(l.it.precioUnitarioSinIVA) || 0, porcentajeIVA: l.it.porcentajeIVA, baseImponible: -l.base, cuotaIVA: -l.cuota, subtotal: -l.subtotal })),
   });
   await actualizarDoc("proshop_ventas", venta.id, {
@@ -3885,11 +4007,10 @@ function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
   if (!open || !venta) return null;
 
   const items = venta.items || [];
-  const lineas = items.map((it, i) => {
-    const q = Number(uds[i]) || 0, c = Number(it.cantidad) || 1, k = q / c;
-    return { it, i, q, base: r2((Number(it.baseImponible) || 0) * k), cuota: r2((Number(it.cuotaIVA) || 0) * k), subtotal: r2((Number(it.subtotal) || 0) * k) };
-  }).filter((l) => l.q > 0);
-  const totalDev = lineas.reduce((s, l) => s + l.subtotal, 0);
+  const calc = calcularDevolucion(venta, uds);
+  const lineas = calc.lineas;
+  const totalDev = calc.total;
+  const conFactura = !!venta.factura?.numero;
   const todo = items.every((_, i) => (Number(uds[i]) || 0) >= udsPorDevolver(venta, i));
 
   async function confirmar() {
@@ -3898,28 +4019,14 @@ function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
     if (!motivo.trim()) { alert("Indica el motivo (p. ej. «error al cobrar» o «devolución del cliente»)."); return; }
     const reparto = metodo === IGUAL_QUE_SE_PAGO ? repartirDevolucion(venta, totalDev) : [{ metodo, importe: r2(totalDev) }];
     const textoMetodo = esPendiente ? "se quitará lo que debe el cliente" : `se devuelven ${reparto.map((p) => `${euros(p.importe)} en ${etiquetaPago(p)}`).join(" y ")}${reparto.some((p) => p.bonoId) ? " (lo del bono vuelve a su saldo)" : ""}`;
-    if (!confirm(`¿${todo && !venta.devoluciones?.length ? "Anular" : "Registrar devolución de"} la venta ${venta.numeroTicket}?\n\n${lineas.map((l) => `${l.q}× ${l.it.nombre}`).join("\n")}\n\nSe emite un ticket de devolución, el stock vuelve a la tienda y ${textoMetodo}.`)) return;
+    if (!confirm(`¿${todo && !venta.devoluciones?.length ? "Anular" : "Registrar devolución de"} la venta ${venta.numeroTicket}?\n\n${lineas.map((l) => `${l.q}× ${l.it.nombre}`).join("\n")}\n\nSe emite un ticket de devolución${conFactura ? ` y una factura rectificativa de la ${venta.factura.numero}` : ""}, el stock vuelve a la tienda y ${textoMetodo}.`)) return;
     setGuardando(true);
     try {
       const ahora = new Date();
-      const numero = await siguienteNumeroDoc("devolucion", ahora);
+      // Con factura: ticket R y factura rectificativa se numeran juntos (una transacción).
+      const [numero, numRect] = await siguientesNumerosDoc(conFactura ? ["devolucion", "rectificativa"] : ["devolucion"], ahora);
       const empleado = empleados?.datos?.find((e) => e.id === empleadoId);
-      const base = r2(lineas.reduce((s, l) => s + l.base, 0)), cuota = r2(lineas.reduce((s, l) => s + l.cuota, 0));
-      const datos = {
-        numeroTicket: numero, tipoDoc: "devolucion",
-        devolucionDe: { id: venta.id, numeroTicket: venta.numeroTicket, ...(venta.factura ? { factura: venta.factura.numero } : {}) },
-        motivoDevolucion: motivo.trim(),
-        empleadoId: empleadoId || "", empleadoNombre: empleado?.nombre || "—",
-        metodoPago: esPendiente ? PENDIENTE_PAGO : [...new Set(reparto.map((p) => p.metodo))].join(" + "),
-        ...(esPendiente ? {} : { pagos: reparto.map((p) => ({ ...p, importe: -p.importe })) }),
-        ...(venta.clienteId ? { clienteId: venta.clienteId, clienteNombre: venta.clienteNombre || "", numeroSocio: venta.numeroSocio || "" } : {}),
-        baseImponibleTotal: -base, cuotaIVATotal: -cuota, total: -r2(base + cuota),
-        items: lineas.map((l) => ({
-          productoId: l.it.productoId || "", nombre: l.it.nombre, cantidad: -l.q,
-          precioUnitarioSinIVA: Number(l.it.precioUnitarioSinIVA) || 0, porcentajeIVA: l.it.porcentajeIVA,
-          baseImponible: -l.base, cuotaIVA: -l.cuota, subtotal: -l.subtotal,
-        })),
-      };
+      const datos = construirDevolucion({ venta, calc, numero, numRect, ahora, motivo, empleadoId, empleadoNombre: empleado?.nombre, reparto, esPendiente });
       const ref = await crearDoc("proshop_ventas", datos);
       if (!esPendiente) for (const p of reparto) if (p.bonoId) {
         try { await devolverABono(p.bonoId, p.importe, numero); }
@@ -3949,7 +4056,7 @@ function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
   const inputPeq = "w-16 border border-[#E5E7EB] rounded-lg px-2 py-1 text-sm text-center bg-white";
   return (
     <Modal wide open={open} onClose={onClose} title={`Devolver / anular · ${venta.numeroTicket}`}>
-      <p className="text-sm text-[#4B5563] leading-relaxed mb-5">Elige qué se devuelve. El ticket original no se borra: se emite un ticket de devolución con su propio número.</p>
+      <p className="text-sm text-[#4B5563] leading-relaxed mb-5">Elige qué se devuelve. El ticket original no se borra: se emite un ticket de devolución con su propio número.{conFactura && <> Como esta venta tiene la factura <b>{venta.factura.numero}</b>, se emite también una <b>factura rectificativa</b> ({serieDoc("rectificativa", new Date().getFullYear())}).</>}</p>
       <p className="text-[13px] font-medium text-[#111827] mb-2">Productos del ticket</p>
       <div className="space-y-2.5 mb-6">
         {items.map((it, i) => {
@@ -3999,6 +4106,34 @@ function ModalDevolucion({ open, onClose, venta, empleados, onHecha }) {
 }
 
 const PERIODOS_HISTORIAL = [...PERIODOS, ["todo", "Todas"]];
+// En el detalle de una devolución: su factura rectificativa, o (solo superadmin) el botón
+// para emitirla si la venta original tenía factura y la devolución se hizo sin ella.
+function BloqueRectificativa({ dev, original, fiscal, esSuper }) {
+  const [emitiendo, setEmitiendo] = useState(false);
+  const fr = dev.facturaRectificativa;
+  if (fr?.numero) return (
+    <div className="mb-3 -mt-1 rounded-xl border border-[#F3C5BF] bg-[#FBE9E7] px-3 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+      <p className="text-[#C64B3F]">Factura rectificativa <b>{fr.numero}</b> ({fechaInv(fr.fecha)}) · rectifica a {fr.rectificaA?.numero} · {euros(fr.total)}</p>
+      <BotonSecundario icon={FileText} onClick={() => abrirDocumento(htmlFacturaRectificativa(dev, fiscal))}>Ver / imprimir</BotonSecundario>
+    </div>
+  );
+  if (!esSuper || !original?.factura?.numero) return null;
+  async function emitir() {
+    if (!confirm(`¿Emitir la factura rectificativa de la factura ${original.factura.numero}?\n\nSe numera en la serie ${serieDoc("rectificativa", new Date().getFullYear())} con fecha de HOY (${new Date().toLocaleDateString("es-ES")}), por la devolución ${dev.numeroTicket} (${euros(dev.total)}).\n\nNo cambia la caja, el stock ni el ticket de devolución.`)) return;
+    setEmitiendo(true);
+    try {
+      const nueva = await emitirRectificativaPendiente(dev, original);
+      abrirDocumento(htmlFacturaRectificativa({ ...dev, facturaRectificativa: nueva }, fiscal));
+    } catch (e) { alert("No se pudo emitir la factura rectificativa: " + (e?.message || e)); }
+    setEmitiendo(false);
+  }
+  return (
+    <div className="mb-3 -mt-1 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+      <p className="text-[#92400E]">La venta original tiene la factura <b>{original.factura.numero}</b>, pero esta devolución no tiene factura rectificativa.</p>
+      <BotonPrimario icon={FileText} onClick={emitir} disabled={emitiendo}>{emitiendo ? "Emitiendo…" : "Emitir factura rectificativa"}</BotonPrimario>
+    </div>
+  );
+}
 // Suma (o resta) días a una fecha AAAA-MM-DD.
 function moverDia(id, n) { const [y, m, d] = id.split("-").map(Number); return fechaId(new Date(y, m - 1, d + n)); }
 
@@ -4121,6 +4256,7 @@ function HistorialVentas({ ventas, userRole, clientes, empleados }) {
                     <span className="text-[#111827] font-medium">{/^[A-Z]/.test(String(v.numeroTicket)) ? v.numeroTicket : "#" + v.numeroTicket}</span>{v.notas && <span title={v.notas} className="ml-1.5 text-xs text-[#4B5563]">📝</span>}
                     {v.factura && <Badge tone="verde">{v.factura.numero}</Badge>}
                     {esDevolucion(v) && <Badge tone="rojo">Devolución</Badge>}
+                    {v.facturaRectificativa?.numero && <Badge tone="ambar">{v.facturaRectificativa.numero}</Badge>}
                     {v.estadoDevolucion && <Badge tone="rojo">{v.estadoDevolucion === "total" ? (v.anuladaPendiente ? "Anulada" : "Devuelta") : "Dev. parcial"}</Badge>}
                   </div>
                 </td>
@@ -4143,6 +4279,7 @@ function HistorialVentas({ ventas, userRole, clientes, empleados }) {
           <div className="text-sm">
             <p className="text-[#4B5563] mb-3">{fechaCorta(abierta.creadoEn)} · {horaCorta(abierta.creadoEn)} · {abierta.empleadoNombre} · {textoPago(abierta)}</p>
             {esDevolucion(abierta) && <p className="text-[#C64B3F] mb-3 -mt-2">Devolución del ticket <button className="underline font-medium" onClick={() => setAbiertaId(abierta.devolucionDe?.id)}>{abierta.devolucionDe?.numeroTicket}</button>{abierta.motivoDevolucion ? ` · Motivo: ${abierta.motivoDevolucion}` : ""}</p>}
+            {esDevolucion(abierta) && <BloqueRectificativa dev={abierta} original={ventas.datos.find((x) => x.id === abierta.devolucionDe?.id)} fiscal={fiscal} esSuper={userRole === "superadmin"} />}
             {abierta.devoluciones?.length > 0 && <p className="text-[#C64B3F] mb-3 -mt-2">{abierta.anuladaPendiente ? "Anulada" : "Devoluciones"}: {abierta.devoluciones.map((d, i) => <span key={d.id}>{i > 0 && ", "}<button className="underline font-medium" onClick={() => setAbiertaId(d.id)}>{d.numeroTicket}</button></span>)}</p>}
             {abierta.clienteNombre && <p className="text-[#4B5563] mb-3 -mt-2">Cliente: <b className="text-[#111827]">{abierta.clienteNombre}</b>{abierta.numeroSocio ? ` · Socio ${abierta.numeroSocio}` : ""}</p>}
             <div className="space-y-1.5 mb-3">
@@ -4182,7 +4319,7 @@ function HistorialVentas({ ventas, userRole, clientes, empleados }) {
         )}
       </Modal>
       <ModalDevolucion open={modalDev && !!abierta} onClose={() => setModalDev(false)} venta={abierta} empleados={empleados}
-        onHecha={(d) => { setAbiertaId(d.id); abrirDocumento(htmlTicket(d, fiscal)); }} />
+        onHecha={(d) => { setAbiertaId(d.id); abrirDocumento(d.facturaRectificativa ? htmlFacturaRectificativa(d, fiscal) : htmlTicket(d, fiscal)); }} />
     </div>
   );
 }
@@ -4196,7 +4333,43 @@ const ROLES_FACTURAS = ["superadmin", "responsable_recepcion"];
 const estadoFactura = (v) => (v.estadoDevolucion === "total" ? "Devuelta"
   : v.estadoDevolucion === "parcial" ? "Devolución parcial"
   : v.pendiente ? "Pendiente de pago" : "Pagada");
-const TONO_ESTADO_FACTURA = { "Pagada": "verde", "Pendiente de pago": "ambar", "Devuelta": "rojo", "Devolución parcial": "rojo" };
+const TONO_ESTADO_FACTURA = { "Pagada": "verde", "Pendiente de pago": "ambar", "Devuelta": "rojo", "Devolución parcial": "rojo", "Rectificativa": "ambar" };
+// Filas del listado: facturas (ventas con factura.numero) y rectificativas (devoluciones con
+// facturaRectificativa). d0/d1 = AAAA-MM-DD (vacío = sin límite). Más recientes primero.
+function filasFacturas(datos, d0, d1, busca) {
+  const porId = new Map(datos.map((v) => [v.id, v]));
+  const t = normTxt(busca);
+  const filas = [];
+  for (const v of datos) {
+    if (v.factura?.numero && !esDevolucion(v)) {
+      const rects = (v.devoluciones || []).map((d) => porId.get(d.id)?.facturaRectificativa?.numero).filter(Boolean);
+      filas.push({ id: v.id, tipo: "factura", v, numero: v.factura.numero, fecha: v.factura.fecha || "", cliente: v.factura.cliente || {},
+        ticket: v.numeroTicket, pago: textoPago(v), base: r2(v.baseImponibleTotal), iva: r2(v.cuotaIVATotal), total: r2(v.total), estado: estadoFactura(v), rectificadaPor: rects, rectificaA: "" });
+    }
+    const fr = esDevolucion(v) && v.facturaRectificativa;
+    if (fr?.numero) filas.push({ id: v.id, tipo: "rectificativa", v, numero: fr.numero, fecha: fr.fecha || "", cliente: fr.cliente || {},
+      ticket: v.numeroTicket, pago: textoPago(v), base: r2(fr.base), iva: r2(fr.cuota), total: r2(fr.total), estado: "Rectificativa", rectificadaPor: [], rectificaA: fr.rectificaA?.numero || "" });
+  }
+  return filas
+    .filter((f) => (!d0 || f.fecha >= d0) && (!d1 || f.fecha <= d1))
+    .filter((f) => !t || [f.numero, f.cliente.nombre, f.cliente.nif, f.rectificaA, ...f.rectificadaPor].some((x) => normTxt(x).includes(t)))
+    .sort((a, b) => b.fecha.localeCompare(a.fecha) || (fechaVenta(b.v) - fechaVenta(a.v)));
+}
+// Resumen sin contar dos veces una devolución: si tiene factura rectificativa, cuenta la
+// rectificativa (por su fecha); si no, cuenta su ticket de devolución (con la factura).
+function resumenFacturas(filas, datos) {
+  const porId = new Map(datos.map((v) => [v.id, v]));
+  const fac = filas.filter((f) => f.tipo === "factura"), rec = filas.filter((f) => f.tipo === "rectificativa");
+  const suma = (xs, k) => r2(xs.reduce((s, f) => s + (Number(f[k]) || 0), 0));
+  const facturado = suma(fac, "total"), rectificado = -suma(rec, "total");
+  const sinRect = r2(fac.reduce((s, f) => s + (f.v.devoluciones || []).reduce((a, d) => {
+    const dev = porId.get(d.id);
+    return dev && !dev.facturaRectificativa?.numero ? a - (Number(dev.total) || 0) : a;
+  }, 0), 0));
+  const devuelto = r2(rectificado + sinRect);
+  return { nFacturas: fac.length, nRect: rec.length, base: r2(suma(fac, "base") + suma(rec, "base")), iva: r2(suma(fac, "iva") + suma(rec, "iva")),
+    facturado, rectificado, sinRect, devuelto, neto: r2(facturado - devuelto) };
+}
 function FacturasEmitidas({ ventas }) {
   const [periodo, setPeriodo] = useState("anio");
   const [desdeTxt, setDesdeTxt] = useState(fechaId());
@@ -4205,44 +4378,36 @@ function FacturasEmitidas({ ventas }) {
   const rango = useMemo(() => (periodo === "todo" ? null : rangoPeriodo(periodo, new Date(), desdeTxt, hastaTxt)), [periodo, desdeTxt, hastaTxt]);
   const textoRango = !rango ? "todas las facturas" : `del ${rango.desde.toLocaleDateString("es-ES")} al ${rango.hasta.toLocaleDateString("es-ES")}`;
   const porId = useMemo(() => new Map(ventas.datos.map((v) => [v.id, v])), [ventas.datos]);
+  const lista = useMemo(() => filasFacturas(ventas.datos, rango ? diaId(rango.desde) : "", rango ? diaId(rango.hasta) : "", busca), [ventas.datos, busca, rango]);
+  const res = useMemo(() => resumenFacturas(lista, ventas.datos), [lista, ventas.datos]);
   // Importe devuelto de una factura (positivo), a partir de sus tickets de devolución.
   const devueltoDe = (v) => r2((v.devoluciones || []).reduce((s, d) => s - (Number(porId.get(d.id)?.total) || 0), 0));
-  const lista = useMemo(() => {
-    const t = normTxt(busca);
-    const d0 = rango ? diaId(rango.desde) : "", d1 = rango ? diaId(rango.hasta) : "";
-    return ventas.datos
-      .filter((v) => v.factura?.numero)
-      .filter((v) => !rango || ((v.factura.fecha || "") >= d0 && (v.factura.fecha || "") <= d1))
-      .filter((v) => !t || normTxt(v.factura.numero).includes(t) || normTxt(v.factura.cliente?.nombre).includes(t) || normTxt(v.factura.cliente?.nif).includes(t))
-      .sort((a, b) => (b.factura.fecha || "").localeCompare(a.factura.fecha || "") || (fechaVenta(b) - fechaVenta(a)));
-  }, [ventas.datos, busca, rango]);
-  const res = useMemo(() => {
-    const suma = (k) => r2(lista.reduce((s, v) => s + (Number(v[k]) || 0), 0));
-    const total = suma("total"), devuelto = r2(lista.reduce((s, v) => s + devueltoDe(v), 0));
-    return { n: lista.length, base: suma("baseImponibleTotal"), iva: suma("cuotaIVATotal"), total, devuelto, neto: r2(total - devuelto) };
-  }, [lista, porId]);
   const [abiertaId, setAbiertaId] = useState(null);
   const abierta = abiertaId && porId.get(abiertaId);
+  const esRect = !!(abierta && esDevolucion(abierta) && abierta.facturaRectificativa);
   const fiscal = useDatosFiscales();
   function descargar() {
     descargarCSV(`facturas_${rango ? `${diaId(rango.desde)}_${diaId(rango.hasta)}` : "todas"}`, [
-      { titulo: "Nº factura", valor: (v) => v.factura.numero },
-      { titulo: "Fecha", valor: (v) => fechaInv(v.factura.fecha) },
-      { titulo: "Cliente", valor: (v) => v.factura.cliente?.nombre || "" },
-      { titulo: "NIF", valor: (v) => v.factura.cliente?.nif || "" },
-      { titulo: "Ticket", valor: (v) => v.numeroTicket },
-      { titulo: "Pago", valor: (v) => textoPago(v) },
-      { titulo: "Base", valor: (v) => Number(v.baseImponibleTotal) || 0 },
-      { titulo: "IVA", valor: (v) => Number(v.cuotaIVATotal) || 0 },
-      { titulo: "Total", valor: (v) => Number(v.total) || 0 },
-      { titulo: "Devuelto", valor: (v) => devueltoDe(v) },
-      { titulo: "Estado", valor: (v) => estadoFactura(v) },
+      { titulo: "Tipo", valor: (f) => (f.tipo === "rectificativa" ? "Rectificativa" : "Factura") },
+      { titulo: "Nº factura", clave: "numero" },
+      { titulo: "Fecha", valor: (f) => fechaInv(f.fecha) },
+      { titulo: "Cliente", valor: (f) => f.cliente.nombre || "" },
+      { titulo: "NIF", valor: (f) => f.cliente.nif || "" },
+      { titulo: "Ticket", clave: "ticket" },
+      { titulo: "Pago", clave: "pago" },
+      { titulo: "Base", clave: "base" },
+      { titulo: "IVA", clave: "iva" },
+      { titulo: "Total", clave: "total" },
+      { titulo: "Estado", clave: "estado" },
+      { titulo: "Rectifica a", clave: "rectificaA" },
+      { titulo: "Rectificada por", valor: (f) => f.rectificadaPor.join(", ") },
     ], lista);
   }
   const th = "px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]";
+  const kpi = (t, v, color = "#111827") => <div><p className="text-xs text-[#4B5563]">{t}</p><p className="text-xl font-bold" style={{ color }}>{v}</p></div>;
   return (
     <div>
-      <Cabecera titulo="Facturas emitidas" subtitulo="Facturas completas emitidas desde el Proshop, por fecha de emisión.">
+      <Cabecera titulo="Facturas emitidas" subtitulo="Facturas y facturas rectificativas emitidas desde el Proshop, por fecha de emisión.">
         <BotonSecundario onClick={descargar} icon={Download}>Descargar Excel (CSV)</BotonSecundario>
       </Cabecera>
       <div className="flex flex-wrap gap-2 mb-3">
@@ -4257,13 +4422,14 @@ function FacturasEmitidas({ ventas }) {
       <p className="text-sm text-[#4B5563] mb-4">Mostrando: <b className="text-[#111827]">{textoRango}</b></p>
       <Tarjeta className="p-5 mb-4">
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-          <div><p className="text-xs text-[#4B5563]">Facturas</p><p className="text-xl font-bold text-[#111827]">{res.n}</p></div>
-          <div><p className="text-xs text-[#4B5563]">Base imponible</p><p className="text-xl font-bold text-[#111827]">{euros(res.base)}</p></div>
-          <div><p className="text-xs text-[#4B5563]">IVA</p><p className="text-xl font-bold text-[#111827]">{euros(res.iva)}</p></div>
-          <div><p className="text-xs text-[#4B5563]">Total facturado</p><p className="text-xl font-bold text-[#111827]">{euros(res.total)}</p></div>
-          <div><p className="text-xs text-[#4B5563]">Devuelto</p><p className="text-xl font-bold" style={{ color: res.devuelto ? DESTRUCTIVE : "#111827" }}>{euros(-res.devuelto)}</p></div>
-          <div><p className="text-xs text-[#4B5563]">Neto</p><p className="text-xl font-bold" style={{ color: PRIMARY }}>{euros(res.neto)}</p></div>
+          {kpi("Facturas", <>{res.nFacturas}{res.nRect > 0 && <span className="text-sm font-medium text-[#4B5563]"> + {res.nRect} rect.</span>}</>)}
+          {kpi("Base imponible", euros(res.base))}
+          {kpi("IVA", euros(res.iva))}
+          {kpi("Total facturado", euros(res.facturado))}
+          {kpi("Devuelto", euros(-res.devuelto), res.devuelto ? DESTRUCTIVE : "#111827")}
+          {kpi("Neto", euros(res.neto), PRIMARY)}
         </div>
+        {res.devuelto > 0.004 && <p className="text-xs text-[#4B5563] mt-3">Devuelto = facturas rectificativas ({euros(-res.rectificado)}){res.sinRect > 0.004 ? ` + devoluciones sin rectificativa (${euros(-res.sinRect)})` : ""}. Cada devolución se cuenta una sola vez. Base e IVA ya descuentan las rectificativas.</p>}
       </Tarjeta>
       <div className="relative mb-4">
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
@@ -4277,23 +4443,27 @@ function FacturasEmitidas({ ventas }) {
             </tr>
           </thead>
           <tbody>
-            {lista.map((v) => (
-              <tr key={v.id} className="border-b border-[#F0F1F3] last:border-0 hover:bg-[#F3F4F6] cursor-pointer transition-colors" onClick={() => setAbiertaId(v.id)}>
+            {lista.map((f) => (
+              <tr key={f.tipo + f.id} className="border-b border-[#F0F1F3] last:border-0 hover:bg-[#F3F4F6] cursor-pointer transition-colors" onClick={() => setAbiertaId(f.id)}>
                 <td className="px-5 py-3">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: `${GOLD}22`, color: "#8A6A2E" }}><FileText size={14} /></div>
-                    <span className="text-[#111827] font-medium whitespace-nowrap">{v.factura.numero}</span>
+                    <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={f.tipo === "rectificativa" ? { background: "#FBE9E7", color: DESTRUCTIVE } : { background: `${GOLD}22`, color: "#8A6A2E" }}>{f.tipo === "rectificativa" ? <RotateCcw size={14} /> : <FileText size={14} />}</div>
+                    <div>
+                      <p className="text-[#111827] font-medium whitespace-nowrap">{f.numero}</p>
+                      {f.rectificaA && <p className="text-xs text-[#4B5563] whitespace-nowrap">Rectifica a {f.rectificaA}</p>}
+                      {f.rectificadaPor.length > 0 && <p className="text-xs text-[#C64B3F] whitespace-nowrap">Rectificada por {f.rectificadaPor.join(", ")}</p>}
+                    </div>
                   </div>
                 </td>
-                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{fechaInv(v.factura.fecha)}</td>
-                <td className="px-5 py-3 text-[#111827]">{v.factura.cliente?.nombre || "—"}</td>
-                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{v.factura.cliente?.nif || "—"}</td>
-                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{v.numeroTicket}</td>
-                <td className="px-5 py-3"><Badge>{textoPago(v) || "—"}</Badge></td>
-                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{euros(v.baseImponibleTotal)}</td>
-                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{euros(v.cuotaIVATotal)}</td>
-                <td className="px-5 py-3 font-semibold whitespace-nowrap" style={{ color: PRIMARY }}>{euros(v.total)}</td>
-                <td className="px-5 py-3"><Badge tone={TONO_ESTADO_FACTURA[estadoFactura(v)]}>{estadoFactura(v)}</Badge></td>
+                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{fechaInv(f.fecha)}</td>
+                <td className="px-5 py-3 text-[#111827]">{f.cliente.nombre || "—"}</td>
+                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{f.cliente.nif || "—"}</td>
+                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{f.ticket}</td>
+                <td className="px-5 py-3"><Badge>{f.pago || "—"}</Badge></td>
+                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{euros(f.base)}</td>
+                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{euros(f.iva)}</td>
+                <td className="px-5 py-3 font-semibold whitespace-nowrap" style={{ color: f.total < 0 ? DESTRUCTIVE : PRIMARY }}>{euros(f.total)}</td>
+                <td className="px-5 py-3"><Badge tone={TONO_ESTADO_FACTURA[f.estado]}>{f.estado}</Badge></td>
               </tr>
             ))}
             {lista.length === 0 && <tr><td colSpan={10} className="px-5 py-8 text-center text-[#4B5563]">{busca ? "Ninguna factura coincide con la búsqueda." : "No hay facturas emitidas en estas fechas."}</td></tr>}
@@ -4301,11 +4471,35 @@ function FacturasEmitidas({ ventas }) {
         </table>
       </Tarjeta>
       <p className="text-xs text-[#4B5563] mt-3">Solo facturas emitidas desde el Proshop. Las emitidas en Finanzas comparten la serie CGB, por eso puede haber saltos de número.</p>
-      <Modal open={!!abierta} onClose={() => setAbiertaId(null)} title={abierta ? `Factura ${abierta.factura.numero}` : ""}>
-        {abierta && (
+      <Modal open={!!abierta} onClose={() => setAbiertaId(null)} title={!abierta ? "" : esRect ? `Factura rectificativa ${abierta.facturaRectificativa.numero}` : abierta.factura ? `Factura ${abierta.factura.numero}` : ""}>
+        {abierta && esRect && (() => { const fr = abierta.facturaRectificativa; return (
+          <div className="text-sm">
+            <p className="text-[#4B5563] mb-3">Emitida el {fechaInv(fr.fecha)} · Devolución {abierta.numeroTicket} ({fechaCorta(abierta.creadoEn)}) · {textoPago(abierta) || "—"}</p>
+            <p className="mb-3"><Badge tone="ambar">Rectificativa</Badge></p>
+            <p className="text-[#C64B3F] mb-3">Rectifica a la factura <button className="underline font-medium" onClick={() => setAbiertaId(abierta.devolucionDe?.id)}>{fr.rectificaA?.numero}</button> de fecha {fechaInv(fr.rectificaA?.fecha)}</p>
+            <div className="rounded-xl border border-[#E5E7EB] p-3 mb-3 text-[#111827]">
+              <p className="font-semibold">{fr.cliente?.nombre}</p>
+              <p className="text-[#4B5563]">NIF/CIF {fr.cliente?.nif || "—"}</p>
+            </div>
+            <div className="space-y-1.5 mb-3">
+              {abierta.items?.map((it, i) => <div key={i} className="flex justify-between"><span className="text-[#111827]">{it.cantidad}× {it.nombre}</span><span className="text-[#4B5563]">{euros(it.subtotal)}</span></div>)}
+            </div>
+            <div className="border-t border-[#E5E7EB] pt-2 space-y-1">
+              <div className="flex justify-between text-[#4B5563]"><span>Base imponible</span><span>{euros(fr.base)}</span></div>
+              <div className="flex justify-between text-[#4B5563]"><span>IVA</span><span>{euros(fr.cuota)}</span></div>
+              <div className="flex justify-between font-semibold" style={{ color: DESTRUCTIVE }}><span>Total</span><span>{euros(fr.total)}</span></div>
+            </div>
+            <div className="mt-3"><p className="text-xs text-[#4B5563] mb-1">Motivo</p><p className="text-[#111827] whitespace-pre-wrap">{fr.motivo || "—"}</p></div>
+            <div className="mt-4"><BotonPrimario icon={FileText} onClick={() => abrirDocumento(htmlFacturaRectificativa(abierta, fiscal))}>Ver / imprimir factura rectificativa</BotonPrimario></div>
+          </div>
+        ); })()}
+        {abierta && !esRect && abierta.factura && (
           <div className="text-sm">
             <p className="text-[#4B5563] mb-3">Emitida el {fechaInv(abierta.factura.fecha)} · Ticket {abierta.numeroTicket} ({fechaCorta(abierta.creadoEn)}) · {textoPago(abierta) || "—"}</p>
             <p className="mb-3"><Badge tone={TONO_ESTADO_FACTURA[estadoFactura(abierta)]}>{estadoFactura(abierta)}</Badge></p>
+            {(() => { const rs = (abierta.devoluciones || []).map((d) => porId.get(d.id)).filter((d) => d?.facturaRectificativa?.numero); return rs.length > 0 && (
+              <p className="text-[#C64B3F] mb-3">Rectificada por {rs.map((d, i) => <span key={d.id}>{i > 0 && ", "}<button className="underline font-medium" onClick={() => setAbiertaId(d.id)}>{d.facturaRectificativa.numero}</button></span>)}</p>
+            ); })()}
             <div className="rounded-xl border border-[#E5E7EB] p-3 mb-3 text-[#111827]">
               <p className="font-semibold">{abierta.factura.cliente?.nombre}</p>
               <p className="text-[#4B5563]">NIF/CIF {abierta.factura.cliente?.nif || "—"}</p>
