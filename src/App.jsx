@@ -2507,6 +2507,9 @@ async function anularVentaPendiente(venta, motivo, empleado) {
 }
 // «Llevar al TPV» desde cualquier pantalla (pendientes, ficha de cliente…).
 const llevarPendienteAlTPV = (venta) => window.dispatchEvent(new CustomEvent("proshop:pendiente-tpv", { detail: venta }));
+// Copia los artículos de una venta (p. ej. una factura devuelta) a un ticket NUEVO del TPV,
+// con el mismo cliente y descuentos. La venta original no se toca.
+const copiarVentaAlTPV = (venta) => window.dispatchEvent(new CustomEvent("proshop:pendiente-tpv", { detail: { ...venta, copiaTPV: true } }));
 // Firma para saber si la venta cambió en el TPV (productos, cantidades, importes, cliente).
 // (Los importes se comparan con margen de céntimos por el redondeo del precio unitario.)
 function firmaVenta(items, clienteId) {
@@ -2882,6 +2885,8 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos, venta
   const [dtoTicket, setDtoTicket] = useState({ tipo: "porcentaje", valor: "" });
   // Venta pendiente que se está cobrando/modificando: { venta, firma }
   const [editando, setEditando] = useState(null);
+  // Venta de la que se han copiado los artículos (ticket nuevo; la original no cambia).
+  const [copiaDe, setCopiaDe] = useState(null);
 
   const [filtros, setFiltros] = useState(FILTROS_TPV_VACIO);
   const [masFiltros, setMasFiltros] = useState(false);
@@ -2918,7 +2923,8 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos, venta
     if (!ventaPendiente || productos.cargando) return;
     const v = ventaPendiente;
     onPendienteCargada?.();
-    if (!v.pendiente) { alert(`La venta ${v.numeroTicket} ya no está pendiente.`); return; }
+    const esCopia = !!v.copiaTPV;
+    if (!esCopia && !v.pendiente) { alert(`La venta ${v.numeroTicket} ya no está pendiente.`); return; }
     const carritoNuevo = [], ajustesNuevos = {};
     for (const it of v.items || []) {
       const cant = Number(it.cantidad) || 1;
@@ -2928,13 +2934,27 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos, venta
       if (ya) { ya.cantidad += cant; continue; }
       carritoNuevo.push({ producto: prod, cantidad: cant });
       const pvpVendido = r2((Number(it.subtotal) || 0) / cant);
-      if (Math.abs(pvpVendido - r2(precioDe(prod).precioConIVA)) > 0.004) ajustesNuevos[prod.id] = { dtoTipo: "porcentaje", precioPVP: pvpVendido };
+      const pvpActual = r2(precioDe(prod).precioConIVA);
+      if (Math.abs(pvpVendido - pvpActual) <= 0.004) continue;
+      if (esCopia && !prod.sinFicha && pvpVendido < pvpActual) {
+        // En una copia, el descuento se pone en % para poder cambiarlo fácilmente.
+        const am = it.ajusteManual || {};
+        const pctGuardado = am.dtoTipo === "porcentaje" && am.precioPVP == null && !am.parteDescuentoTicket ? Number(am.dtoValor) : NaN;
+        const pct = pctGuardado > 0 ? pctGuardado : Math.round((1 - pvpVendido / pvpActual) * 10000) / 100;
+        ajustesNuevos[prod.id] = { dtoTipo: "porcentaje", dtoValor: String(pct) };
+      } else ajustesNuevos[prod.id] = { dtoTipo: "porcentaje", precioPVP: pvpVendido };
     }
     setUltimaVenta(null); setCarrito(carritoNuevo); setAjustes(ajustesNuevos); setDtoTicket({ tipo: "porcentaje", valor: "" });
     setCliente(clientes.datos.find((c) => c.id === v.clienteId) || (v.clienteId ? { id: v.clienteId, nombre: v.clienteNombre || "", numeroSocio: v.numeroSocio || "" } : null));
-    setNotas(v.notas || ""); setFormas(FORMAS_INICIO); setPestana("ticket");
+    setFormas(FORMAS_INICIO);
     if (v.empleadoId && empleados.datos.some((e) => e.id === v.empleadoId)) setEmpleadoId(v.empleadoId);
-    setEditando({ venta: v, firma: firmaVenta(v.items || [], v.clienteId) });
+    if (esCopia) {
+      setNotas(`Rehecha a partir del ticket ${v.numeroTicket}${v.factura?.numero ? ` (factura ${v.factura.numero})` : ""}`);
+      setEditando(null); setCopiaDe(v); setPestana("ajustes");
+    } else {
+      setNotas(v.notas || ""); setPestana("ticket");
+      setCopiaDe(null); setEditando({ venta: v, firma: firmaVenta(v.items || [], v.clienteId) });
+    }
   }, [ventaPendiente, productos.cargando]);
   function cancelarEdicion() {
     if (!confirm("¿Dejar de cobrar esta venta pendiente? Seguirá pendiente como estaba.")) return;
@@ -2957,7 +2977,7 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos, venta
   }
   // Deja la caja lista para la siguiente venta: ticket vacío y buscador con el cursor.
   function nuevaVenta() {
-    setEditando(null); setUltimaVenta(null); setCarrito([]); setCliente(null); setNotas(""); setBusqueda("");
+    setEditando(null); setCopiaDe(null); setUltimaVenta(null); setCarrito([]); setCliente(null); setNotas(""); setBusqueda("");
     setFormas(FORMAS_INICIO); quitarAjustes(); setPestana("ticket");
     setTimeout(() => document.getElementById("tpv-buscar")?.focus(), 50);
   }
@@ -3123,6 +3143,12 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos, venta
         <div className="mb-4 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
           <p className="text-sm text-[#92400E]"><b>Cobrando la venta pendiente {editando.venta.numeroTicket}</b>{editando.venta.clienteNombre ? ` de ${editando.venta.clienteNombre}` : ""} · {euros(editando.venta.total)}. Puedes añadir, quitar o cambiar productos y precios antes de cobrar. Si no cambias nada se cobra el mismo ticket; si la modificas se emite uno nuevo y el anterior queda anulado.</p>
           <BotonSecundario icon={X} onClick={cancelarEdicion}>Dejar pendiente</BotonSecundario>
+        </div>
+      )}
+      {copiaDe && !ultimaVenta && (
+        <div className="mb-4 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+          <p className="text-sm text-[#1E40AF]"><b>Artículos copiados del ticket {copiaDe.numeroTicket}{copiaDe.factura?.numero ? ` (factura ${copiaDe.factura.numero})` : ""}</b>{copiaDe.clienteNombre ? ` · cliente ${copiaDe.clienteNombre}` : ""}. Revisa precios y descuentos en «Precio y descuentos» y cobra: se crea un ticket nuevo. La venta original no cambia.</p>
+          <BotonSecundario icon={X} onClick={() => { if (confirm("¿Vaciar el ticket copiado?")) nuevaVenta(); }}>Vaciar</BotonSecundario>
         </div>
       )}
       <Modal open={!!ultimaVenta} onClose={() => setUltimaVenta(null)} title={ultimaVenta ? `✅ Venta cobrada · ${ultimaVenta.numeroTicket}` : ""}>
@@ -4142,6 +4168,11 @@ function HistorialVentas({ ventas, userRole, clientes, empleados }) {
             <NotasVenta venta={abierta} />
             {abierta.factura && <p className="text-xs text-[#2E7D4F] mt-3">Facturado a {abierta.factura.cliente?.nombre} ({abierta.factura.cliente?.nif}) · factura {abierta.factura.numero}</p>}
             <AccionesDocumento venta={abierta} fiscal={fiscal} emailCliente={clientes.datos.find((c) => c.id === abierta.clienteId)?.email} telefonoCliente={clientes.datos.find((c) => c.id === abierta.clienteId)?.telefono} />
+            {!esDevolucion(abierta) && (abierta.items || []).length > 0 && (
+              <button onClick={() => { const v = abierta; setAbierta(null); copiarVentaAlTPV(v); }} className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#BFDBFE] text-sm font-medium text-[#2563EB] hover:bg-[#EFF3FE] transition-colors">
+                <Copy size={15} /> Copiar artículos al TPV (venta nueva)
+              </button>
+            )}
             {puedeDevolver && ventaDevolvible(abierta) && (
               <button onClick={() => setModalDev(true)} className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#F3C5BF] text-sm font-medium text-[#C64B3F] hover:bg-[#FBE9E7] transition-colors">
                 <RotateCcw size={15} /> Devolver / anular venta
@@ -4301,7 +4332,10 @@ function FacturasEmitidas({ ventas }) {
               <p className="text-xs text-[#4B5563] mb-1">Observaciones</p>
               <p className="text-[#111827] whitespace-pre-wrap">{abierta.notas || <span className="text-[#9CA3AF]">Sin observaciones</span>}</p>
             </div>
-            <div className="mt-4"><BotonPrimario icon={FileText} onClick={() => abrirDocumento(htmlFactura(abierta, fiscal))}>Ver / imprimir factura</BotonPrimario></div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <BotonPrimario icon={FileText} onClick={() => abrirDocumento(htmlFactura(abierta, fiscal))}>Ver / imprimir factura</BotonPrimario>
+              <BotonSecundario icon={Copy} onClick={() => { const v = abierta; setAbiertaId(null); copiarVentaAlTPV(v); }}>Copiar artículos al TPV</BotonSecundario>
+            </div>
           </div>
         )}
       </Modal>
