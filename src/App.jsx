@@ -640,6 +640,7 @@ const NAV_GROUPS = [
     { id: "clases", label: "Clases", Icon: GraduationCap },
     { id: "caja", label: "Caja diaria", Icon: Banknote },
     { id: "historial", label: "Historial de ventas", Icon: Receipt },
+    { id: "facturas", label: "Facturas emitidas", Icon: FileText, roles: ["superadmin", "responsable_recepcion"] },
     { id: "pendientes", label: "Pendientes de pago", Icon: Wallet },
     { id: "clientes", label: "Clientes", Icon: Contact },
     { id: "bonos", label: "Bonos regalo", Icon: Gift },
@@ -727,7 +728,7 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
           <div className="mt-5 h-px" style={{ background: `linear-gradient(90deg, ${GOLD_SOFT}, transparent)` }} />
         </div>
         <nav className="flex-1 overflow-y-auto px-3 space-y-6 mt-2">
-          {NAV_GROUPS.map((g0) => { const g = { ...g0, items: g0.items.filter((it) => !it.soloSuper || userRole === "superadmin") }; return (
+          {NAV_GROUPS.map((g0) => { const g = { ...g0, items: g0.items.filter((it) => (!it.soloSuper || userRole === "superadmin") && (!it.roles || it.roles.includes(userRole))) }; return (
             <div key={g.label}>
               <p className="text-[#9CA3AF] text-[10px] font-semibold uppercase tracking-[0.14em] px-3.5 mb-2">{g.label}</p>
               <div className="space-y-0.5">
@@ -4136,6 +4137,157 @@ function HistorialVentas({ ventas, userRole, clientes, empleados }) {
       </Modal>
       <ModalDevolucion open={modalDev && !!abierta} onClose={() => setModalDev(false)} venta={abierta} empleados={empleados}
         onHecha={(d) => { setAbiertaId(d.id); abrirDocumento(htmlTicket(d, fiscal)); }} />
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════
+// FACTURAS EMITIDAS — listado de solo lectura de las ventas con factura
+// (factura.numero). La fecha es la de emisión (factura.fecha). No se crea
+// ninguna colección: sale de proshop_ventas. No se borra, edita ni renumera.
+// ════════════════════════════════════════════════════════════════════
+const ROLES_FACTURAS = ["superadmin", "responsable_recepcion"];
+const estadoFactura = (v) => (v.estadoDevolucion === "total" ? "Devuelta"
+  : v.estadoDevolucion === "parcial" ? "Devolución parcial"
+  : v.pendiente ? "Pendiente de pago" : "Pagada");
+const TONO_ESTADO_FACTURA = { "Pagada": "verde", "Pendiente de pago": "ambar", "Devuelta": "rojo", "Devolución parcial": "rojo" };
+function FacturasEmitidas({ ventas }) {
+  const [periodo, setPeriodo] = useState("anio");
+  const [desdeTxt, setDesdeTxt] = useState(fechaId());
+  const [hastaTxt, setHastaTxt] = useState(fechaId());
+  const [busca, setBusca] = useState("");
+  const rango = useMemo(() => (periodo === "todo" ? null : rangoPeriodo(periodo, new Date(), desdeTxt, hastaTxt)), [periodo, desdeTxt, hastaTxt]);
+  const textoRango = !rango ? "todas las facturas" : `del ${rango.desde.toLocaleDateString("es-ES")} al ${rango.hasta.toLocaleDateString("es-ES")}`;
+  const porId = useMemo(() => new Map(ventas.datos.map((v) => [v.id, v])), [ventas.datos]);
+  // Importe devuelto de una factura (positivo), a partir de sus tickets de devolución.
+  const devueltoDe = (v) => r2((v.devoluciones || []).reduce((s, d) => s - (Number(porId.get(d.id)?.total) || 0), 0));
+  const lista = useMemo(() => {
+    const t = normTxt(busca);
+    const d0 = rango ? diaId(rango.desde) : "", d1 = rango ? diaId(rango.hasta) : "";
+    return ventas.datos
+      .filter((v) => v.factura?.numero)
+      .filter((v) => !rango || ((v.factura.fecha || "") >= d0 && (v.factura.fecha || "") <= d1))
+      .filter((v) => !t || normTxt(v.factura.numero).includes(t) || normTxt(v.factura.cliente?.nombre).includes(t) || normTxt(v.factura.cliente?.nif).includes(t))
+      .sort((a, b) => (b.factura.fecha || "").localeCompare(a.factura.fecha || "") || (fechaVenta(b) - fechaVenta(a)));
+  }, [ventas.datos, busca, rango]);
+  const res = useMemo(() => {
+    const suma = (k) => r2(lista.reduce((s, v) => s + (Number(v[k]) || 0), 0));
+    const total = suma("total"), devuelto = r2(lista.reduce((s, v) => s + devueltoDe(v), 0));
+    return { n: lista.length, base: suma("baseImponibleTotal"), iva: suma("cuotaIVATotal"), total, devuelto, neto: r2(total - devuelto) };
+  }, [lista, porId]);
+  const [abiertaId, setAbiertaId] = useState(null);
+  const abierta = abiertaId && porId.get(abiertaId);
+  const fiscal = useDatosFiscales();
+  function descargar() {
+    descargarCSV(`facturas_${rango ? `${diaId(rango.desde)}_${diaId(rango.hasta)}` : "todas"}`, [
+      { titulo: "Nº factura", valor: (v) => v.factura.numero },
+      { titulo: "Fecha", valor: (v) => fechaInv(v.factura.fecha) },
+      { titulo: "Cliente", valor: (v) => v.factura.cliente?.nombre || "" },
+      { titulo: "NIF", valor: (v) => v.factura.cliente?.nif || "" },
+      { titulo: "Ticket", valor: (v) => v.numeroTicket },
+      { titulo: "Pago", valor: (v) => textoPago(v) },
+      { titulo: "Base", valor: (v) => Number(v.baseImponibleTotal) || 0 },
+      { titulo: "IVA", valor: (v) => Number(v.cuotaIVATotal) || 0 },
+      { titulo: "Total", valor: (v) => Number(v.total) || 0 },
+      { titulo: "Devuelto", valor: (v) => devueltoDe(v) },
+      { titulo: "Estado", valor: (v) => estadoFactura(v) },
+    ], lista);
+  }
+  const th = "px-5 py-3.5 font-semibold text-[10.5px] uppercase tracking-wider text-[#4B5563]";
+  return (
+    <div>
+      <Cabecera titulo="Facturas emitidas" subtitulo="Facturas completas emitidas desde el Proshop, por fecha de emisión.">
+        <BotonSecundario onClick={descargar} icon={Download}>Descargar Excel (CSV)</BotonSecundario>
+      </Cabecera>
+      <div className="flex flex-wrap gap-2 mb-3">
+        {PERIODOS_HISTORIAL.map(([id, txt]) => <PillFiltro key={id} activo={periodo === id} onClick={() => { if (id === "personalizado" && rango) { setDesdeTxt(diaId(rango.desde)); setHastaTxt(diaId(rango.hasta)); } setPeriodo(id); }}>{txt}</PillFiltro>)}
+      </div>
+      {periodo === "personalizado" && (
+        <div className="flex flex-wrap items-center gap-3 mb-3 text-sm">
+          <label className="flex items-center gap-2">Desde <input type="date" className={cx(inputCls, "w-auto")} value={desdeTxt} onChange={(e) => setDesdeTxt(e.target.value)} /></label>
+          <label className="flex items-center gap-2">Hasta <input type="date" className={cx(inputCls, "w-auto")} value={hastaTxt} onChange={(e) => setHastaTxt(e.target.value)} /></label>
+        </div>
+      )}
+      <p className="text-sm text-[#4B5563] mb-4">Mostrando: <b className="text-[#111827]">{textoRango}</b></p>
+      <Tarjeta className="p-5 mb-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+          <div><p className="text-xs text-[#4B5563]">Facturas</p><p className="text-xl font-bold text-[#111827]">{res.n}</p></div>
+          <div><p className="text-xs text-[#4B5563]">Base imponible</p><p className="text-xl font-bold text-[#111827]">{euros(res.base)}</p></div>
+          <div><p className="text-xs text-[#4B5563]">IVA</p><p className="text-xl font-bold text-[#111827]">{euros(res.iva)}</p></div>
+          <div><p className="text-xs text-[#4B5563]">Total facturado</p><p className="text-xl font-bold text-[#111827]">{euros(res.total)}</p></div>
+          <div><p className="text-xs text-[#4B5563]">Devuelto</p><p className="text-xl font-bold" style={{ color: res.devuelto ? DESTRUCTIVE : "#111827" }}>{euros(-res.devuelto)}</p></div>
+          <div><p className="text-xs text-[#4B5563]">Neto</p><p className="text-xl font-bold" style={{ color: PRIMARY }}>{euros(res.neto)}</p></div>
+        </div>
+      </Tarjeta>
+      <div className="relative mb-4">
+        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+        <input className={cx(inputCls, "pl-9")} placeholder="Buscar por nº de factura, cliente o NIF" value={busca} onChange={(e) => setBusca(e.target.value)} />
+      </div>
+      <Tarjeta className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-left">
+            <tr className="border-b border-[#E5E7EB]">
+              {["Nº factura", "Fecha", "Cliente", "NIF", "Ticket", "Pago", "Base", "IVA", "Total", "Estado"].map((h) => <th key={h} className={th}>{h}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {lista.map((v) => (
+              <tr key={v.id} className="border-b border-[#F0F1F3] last:border-0 hover:bg-[#F3F4F6] cursor-pointer transition-colors" onClick={() => setAbiertaId(v.id)}>
+                <td className="px-5 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: `${GOLD}22`, color: "#8A6A2E" }}><FileText size={14} /></div>
+                    <span className="text-[#111827] font-medium whitespace-nowrap">{v.factura.numero}</span>
+                  </div>
+                </td>
+                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{fechaInv(v.factura.fecha)}</td>
+                <td className="px-5 py-3 text-[#111827]">{v.factura.cliente?.nombre || "—"}</td>
+                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{v.factura.cliente?.nif || "—"}</td>
+                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{v.numeroTicket}</td>
+                <td className="px-5 py-3"><Badge>{textoPago(v) || "—"}</Badge></td>
+                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{euros(v.baseImponibleTotal)}</td>
+                <td className="px-5 py-3 text-[#4B5563] whitespace-nowrap">{euros(v.cuotaIVATotal)}</td>
+                <td className="px-5 py-3 font-semibold whitespace-nowrap" style={{ color: PRIMARY }}>{euros(v.total)}</td>
+                <td className="px-5 py-3"><Badge tone={TONO_ESTADO_FACTURA[estadoFactura(v)]}>{estadoFactura(v)}</Badge></td>
+              </tr>
+            ))}
+            {lista.length === 0 && <tr><td colSpan={10} className="px-5 py-8 text-center text-[#4B5563]">{busca ? "Ninguna factura coincide con la búsqueda." : "No hay facturas emitidas en estas fechas."}</td></tr>}
+          </tbody>
+        </table>
+      </Tarjeta>
+      <p className="text-xs text-[#4B5563] mt-3">Solo facturas emitidas desde el Proshop. Las emitidas en Finanzas comparten la serie CGB, por eso puede haber saltos de número.</p>
+      <Modal open={!!abierta} onClose={() => setAbiertaId(null)} title={abierta ? `Factura ${abierta.factura.numero}` : ""}>
+        {abierta && (
+          <div className="text-sm">
+            <p className="text-[#4B5563] mb-3">Emitida el {fechaInv(abierta.factura.fecha)} · Ticket {abierta.numeroTicket} ({fechaCorta(abierta.creadoEn)}) · {textoPago(abierta) || "—"}</p>
+            <p className="mb-3"><Badge tone={TONO_ESTADO_FACTURA[estadoFactura(abierta)]}>{estadoFactura(abierta)}</Badge></p>
+            <div className="rounded-xl border border-[#E5E7EB] p-3 mb-3 text-[#111827]">
+              <p className="font-semibold">{abierta.factura.cliente?.nombre}</p>
+              <p className="text-[#4B5563]">NIF/CIF {abierta.factura.cliente?.nif || "—"}</p>
+              <p className="text-[#4B5563]">{[abierta.factura.cliente?.direccion, [abierta.factura.cliente?.cp, abierta.factura.cliente?.ciudad].filter(Boolean).join(" ")].filter(Boolean).join(" · ")}</p>
+              {abierta.factura.cliente?.email && <p className="text-[#4B5563]">{abierta.factura.cliente.email}</p>}
+            </div>
+            <div className="space-y-1.5 mb-3">
+              {abierta.items?.map((it, i) => (
+                <div key={i} className="flex justify-between">
+                  <span className="text-[#111827]">{it.cantidad}× {it.nombre}{udsDevueltas(abierta, i) > 0 && <span className="text-xs text-[#C64B3F]"> · devueltas {udsDevueltas(abierta, i)}</span>}</span>
+                  <span className="text-[#4B5563]">{euros(it.subtotal)}</span>
+                </div>
+              ))}
+            </div>
+            <div className="border-t border-[#E5E7EB] pt-2 space-y-1">
+              <div className="flex justify-between text-[#4B5563]"><span>Base imponible</span><span>{euros(abierta.baseImponibleTotal)}</span></div>
+              <div className="flex justify-between text-[#4B5563]"><span>IVA</span><span>{euros(abierta.cuotaIVATotal)}</span></div>
+              <div className="flex justify-between font-semibold" style={{ color: PRIMARY }}><span>Total</span><span>{euros(abierta.total)}</span></div>
+              {devueltoDe(abierta) > 0.004 && <div className="flex justify-between text-[#C64B3F]"><span>Devuelto ({abierta.devoluciones.map((d) => d.numeroTicket).join(", ")})</span><span>{euros(-devueltoDe(abierta))}</span></div>}
+            </div>
+            <div className="mt-3">
+              <p className="text-xs text-[#4B5563] mb-1">Observaciones</p>
+              <p className="text-[#111827] whitespace-pre-wrap">{abierta.notas || <span className="text-[#9CA3AF]">Sin observaciones</span>}</p>
+            </div>
+            <div className="mt-4"><BotonPrimario icon={FileText} onClick={() => abrirDocumento(htmlFactura(abierta, fiscal))}>Ver / imprimir factura</BotonPrimario></div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
@@ -8344,7 +8496,7 @@ function AppProshop({ currentUser, userRole }) {
   useSemillas(empleados, categorias);
 
   const titulos = {
-    panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas", pendientes: "Pendientes de pago",
+    panel: "Panel", ventas: "Ventas (TPV)", caja: "Caja diaria", historial: "Historial de ventas", facturas: "Facturas emitidas", pendientes: "Pendientes de pago",
     fichajes: "Fichajes", productos: "Productos", ofertas: "Ofertas", equipo: "Equipo",
     ajustes: "Ajustes", inventario: "Inventario", pedidos_web: "Pedidos web", clientes: "Clientes", bonos: "Bonos regalo", mi_agenda: "Mi agenda", mi_tareas: "Mis tareas", mi_jornada: "Mi jornada", diario: "Diario",
     entradas: "Entradas de mercancía", informes: "Informes", clases: "Clases", movimientos: "Movimientos de stock", proveedores: "Proveedores",
@@ -8377,6 +8529,7 @@ function AppProshop({ currentUser, userRole }) {
           {vista === "ventas" && <TPV productos={productos} categorias={categorias} empleados={empleados} clientes={clientes} ofertas={ofertas} bonos={bonos} ventaPendiente={pendienteTPV} onPendienteCargada={() => setPendienteTPV(null)} />}
           {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} esSuper={userRole === "superadmin"} currentUser={currentUser} clasesEfectivo={clasesEfectivoHoy} />}
           {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} empleados={empleados} />}
+          {vista === "facturas" && ROLES_FACTURAS.includes(userRole) && <FacturasEmitidas ventas={ventas} />}
           {vista === "pendientes" && <VentasPendientes ventas={ventas} />}
           {vista === "clientes" && <Clientes clientes={clientes} ventas={ventas} userRole={userRole} />}
           {vista === "clientes_web" && userRole === "superadmin" && <ClientesWeb />}
