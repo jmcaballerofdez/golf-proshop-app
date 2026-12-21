@@ -2326,6 +2326,8 @@ function pagosTicketHTML(v) {
   return `<div>${tit}:</div><table>${ps.map((p) => `<tr><td>${escH(etiquetaPago(p))}</td><td class="n">${eurH(p.importe)}</td></tr>${p.metodo === METODO_BONO && p.saldoDespues != null ? `<tr><td colspan="2"><small>Saldo restante del bono: ${eurH(p.saldoDespues)}</small></td></tr>` : ""}`).join("")}</table>`;
 }
 // Ahorro total de un ticket: ofertas de campaña + ajustes manuales en caja.
+// Descuento de una línea (oferta + ajuste manual), con IVA incluido.
+const dtoLinea = (it) => (Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0);
 const ahorroTicket = (v) => (v.items || []).reduce((s, it) => s + (Number(it.descuento) || 0) + (Number(it.descuentoConIVA) || 0), 0);
 function htmlTicket(v, f) {
   const d = fechaVenta(v);
@@ -2353,7 +2355,17 @@ function htmlTicket(v, f) {
 }
 function htmlFactura(v, f) {
   const fa = v.factura, c = fa.cliente || {}, d = fechaVenta(v);
-  const lineas = (v.items || []).map((it) => `<tr><td>${escH(it.nombre)}</td><td class="n">${it.cantidad}</td><td class="n">${eurH(it.precioUnitarioSinIVA)}</td><td class="n">${eurH(it.baseImponible)}</td><td class="n">${Number(it.porcentajeIVA) || 0}%</td><td class="n">${eurH(it.cuotaIVA)}</td><td class="n"><b>${eurH(it.subtotal)}</b></td></tr>`).join("");
+  // Descuentos: precio s/IVA antes del descuento, importe descontado (s/IVA) y %.
+  const conDto = (v.items || []).some((it) => dtoLinea(it) > 0.004);
+  const lineas = (v.items || []).map((it) => {
+    const dto = dtoLinea(it), fIVA = 1 + (Number(it.porcentajeIVA) || 0) / 100, cant = Number(it.cantidad) || 1;
+    const dtoBase = dto / fIVA, precioAntes = (Number(it.baseImponible) || 0) / cant + dtoBase / cant;
+    const pct = dto / (((Number(it.subtotal) || 0) + dto) || 1) * 100;
+    const motivo = [it.campanaNombre, it.ajusteManual ? "dto. manual" : ""].filter(Boolean).join(" + ");
+    const celdaDto = conDto ? `<td class="n">${dto > 0.004 ? `-${eurH(dtoBase)}<br><small>(-${pctTxt(pct)})</small>` : "—"}</td>` : "";
+    return `<tr><td>${escH(it.nombre)}${dto > 0.004 && motivo ? `<br><small class="g">${escH(motivo)}</small>` : ""}</td><td class="n">${it.cantidad}</td><td class="n">${eurH(conDto ? precioAntes : it.precioUnitarioSinIVA)}</td>${celdaDto}<td class="n">${eurH(it.baseImponible)}</td><td class="n">${Number(it.porcentajeIVA) || 0}%</td><td class="n">${eurH(it.cuotaIVA)}</td><td class="n"><b>${eurH(it.subtotal)}</b></td></tr>`;
+  }).join("");
+  const totalDto = ahorroTicket(v);
   const iva = desgloseIVA(v).map(([t, x]) => `<tr><td>${t}%</td><td class="n">${eurH(x.base)}</td><td class="n">${eurH(x.cuota)}</td></tr>`).join("");
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Factura ${escH(fa.numero)}</title><style>
   @page{size:A4;margin:16mm}body{font-family:"Helvetica Neue",Arial,sans-serif;color:#111827;font-size:12px;margin:0;padding:28px}
@@ -2364,14 +2376,16 @@ function htmlFactura(v, f) {
   table{width:100%;border-collapse:collapse}th{background:#111827;color:#fff;font-size:10.5px;text-align:left;padding:8px;font-weight:600}td{padding:8px;border-bottom:1px solid #E6ECF3}.n{text-align:right;white-space:nowrap}
   .res{display:flex;justify-content:flex-end;margin-top:16px;gap:20px}.res table{width:auto;min-width:260px}.total td{font-size:16px;font-weight:800;color:#2563EB;border-top:2px solid #111827}
   .nota{margin-top:22px;font-size:11px;color:#4B5563;border-left:3px solid #2563EB;padding-left:10px}.pie{margin-top:30px;font-size:10px;color:#6B7280;text-align:center}
+  small{font-size:10px}.g{color:#6B7280}
   .btn{position:fixed;top:12px;right:12px;padding:8px 14px;background:#2563EB;color:#fff;border:0;border-radius:6px}@media print{.btn{display:none}body{padding:0}}</style></head><body>
   <button class="btn" onclick="print()">Imprimir / Guardar PDF</button>
   <div class="top"><div class="marca">${escH(f.nombreComercial)}<small>Proshop · Golf Ciudad Real</small></div>
   <div class="doc"><h1>FACTURA</h1><p>Nº <b>${escH(fa.numero)}</b></p><p>Fecha de expedición: ${new Date(fa.fecha + "T12:00:00").toLocaleDateString("es-ES")}</p><p>Fecha de la operación: ${d.toLocaleDateString("es-ES")}</p></div></div>
   <div class="partes"><div class="caja"><h3>Emisor</h3>${emisorHTML(f)}${f.email ? "<br>" + escH(f.email) : ""}</div>
   <div class="caja"><h3>Cliente</h3><b>${escH(c.nombre)}</b><br>NIF/CIF ${escH(c.nif)}<br>${escH(c.direccion)}<br>${escH([c.cp, c.ciudad].filter(Boolean).join(" "))}${c.email ? "<br>" + escH(c.email) : ""}</div></div>
-  <table><thead><tr><th>Concepto</th><th class="n">Cant.</th><th class="n">Precio s/IVA</th><th class="n">Base</th><th class="n">IVA</th><th class="n">Cuota</th><th class="n">Total</th></tr></thead><tbody>${lineas}</tbody></table>
+  <table><thead><tr><th>Concepto</th><th class="n">Cant.</th><th class="n">Precio s/IVA</th>${conDto ? '<th class="n">Dto.</th>' : ""}<th class="n">Base</th><th class="n">IVA</th><th class="n">Cuota</th><th class="n">Total</th></tr></thead><tbody>${lineas}</tbody></table>
   <div class="res"><table><tr><th>Tipo IVA</th><th class="n">Base imponible</th><th class="n">Cuota</th></tr>${iva}
+  ${totalDto > 0.004 ? `<tr><td>Descuentos aplicados (IVA incl.)</td><td class="n" colspan="2">-${eurH(totalDto)}</td></tr>` : ""}
   <tr><td>Total base</td><td class="n" colspan="2">${eurH(v.baseImponibleTotal)}</td></tr><tr><td>Total IVA</td><td class="n" colspan="2">${eurH(v.cuotaIVATotal)}</td></tr>
   <tr class="total"><td>TOTAL FACTURA</td><td class="n" colspan="2">${eurH(v.total)}</td></tr></table></div>
   <div class="nota">Forma de pago: ${escH(textoPago(v))}.<br>Esta factura sustituye a la factura simplificada nº ${escH(v.numeroTicket)} de fecha ${d.toLocaleDateString("es-ES")}.</div>
@@ -4269,12 +4283,14 @@ function FacturasEmitidas({ ventas }) {
             <div className="space-y-1.5 mb-3">
               {abierta.items?.map((it, i) => (
                 <div key={i} className="flex justify-between">
-                  <span className="text-[#111827]">{it.cantidad}× {it.nombre}{udsDevueltas(abierta, i) > 0 && <span className="text-xs text-[#C64B3F]"> · devueltas {udsDevueltas(abierta, i)}</span>}</span>
+                  <span className="text-[#111827]">{it.cantidad}× {it.nombre}{udsDevueltas(abierta, i) > 0 && <span className="text-xs text-[#C64B3F]"> · devueltas {udsDevueltas(abierta, i)}</span>}
+                    {dtoLinea(it) > 0.004 && <span className="block text-xs" style={{ color: PRIMARY }}>Dto. {textoAhorro(it.subtotal + dtoLinea(it), it.subtotal)}{it.campanaNombre ? ` · ${it.campanaNombre}` : ""}</span>}</span>
                   <span className="text-[#4B5563]">{euros(it.subtotal)}</span>
                 </div>
               ))}
             </div>
             <div className="border-t border-[#E5E7EB] pt-2 space-y-1">
+              {ahorroTicket(abierta) > 0.004 && <div className="flex justify-between" style={{ color: PRIMARY }}><span>Descuentos aplicados (IVA incl.)</span><span>-{euros(ahorroTicket(abierta))}</span></div>}
               <div className="flex justify-between text-[#4B5563]"><span>Base imponible</span><span>{euros(abierta.baseImponibleTotal)}</span></div>
               <div className="flex justify-between text-[#4B5563]"><span>IVA</span><span>{euros(abierta.cuotaIVATotal)}</span></div>
               <div className="flex justify-between font-semibold" style={{ color: PRIMARY }}><span>Total</span><span>{euros(abierta.total)}</span></div>
