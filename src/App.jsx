@@ -2242,8 +2242,11 @@ function Productos({ productos, categorias, ofertas }) {
 // ═══════════════════════════════════════════════════════════════════
 // TICKETS (FACTURA SIMPLIFICADA) Y FACTURAS — numeración correlativa
 //  · La serie depende de la FECHA del documento:
-//      - Hasta el 31/12/2026: tickets serie T (T2026-000001, contador-T-{año})
-//        y facturas serie F (F2026-0001, contador-F-{año}).
+//      - Hasta el 31/12/2026: tickets serie T (T2026-000001, contador-T-{año}).
+//      - Facturas: serie F hasta 2025 (F2025-0001, contador-F-{año}); en 2026
+//        serie CGB (CGB0013-26), con el MISMO contador que la app de Finanzas:
+//        finanzas_config/contador-CGB-{año}, campo "ultimo" (mínimo 12 en 2026).
+//        Las facturas ya emitidas como F2026-xxxx conservan su número.
 //      - Desde el 1/1/2027: tickets serie SGT (SGT000001-27, contador-SGT-{año})
 //        y facturas serie SG (SG0001-27, contador-SG-{año}).
 //  · Cada venta recibe un nº de factura simplificada (ticket), correlativo y sin
@@ -2260,23 +2263,35 @@ async function siguienteNumeroDoc(tipo, fecha = new Date()) {
   const ref = contadorRef(serie, anio);
   const n = await runTransaction(db, async (tx) => {
     const s = await tx.get(ref);
-    const sig = (s.exists() ? Number(s.data().ultimo) || 0 : 0) + 1;
-    tx.set(ref, { ultimo: sig, serie, anio, actualizadoEn: serverTimestamp() }, { merge: true });
+    const ultimo = s.exists() ? Number(s.data().ultimo) || 0 : 0;
+    const sig = Math.max(ultimo, minimoContador(serie, anio)) + 1;
+    tx.set(ref, datosContador(serie, anio, sig), { merge: true });
     return sig;
   });
   return formatoNumeroDoc(serie, n, anio);
 }
 const ANIO_SERIES_SG = 2027; // desde el 1/1/2027: SG (facturas) y SGT (tickets)
+const ANIO_SERIE_CGB = 2026; // facturas de 2026: serie CGB (contador compartido con Finanzas)
+const MINIMO_CGB_2026 = 12;  // en CGB 2026 el último nº nunca baja de 12 (la siguiente es como poco la 13)
 // tipo "devolucion": tickets rectificativos (R2026-0001 hasta 2026; SGR0001-27 desde 2027).
 const serieDoc = (tipo, anio) => (tipo === "devolucion" ? (anio >= ANIO_SERIES_SG ? "SGR" : "R")
-  : anio >= ANIO_SERIES_SG ? (tipo === "ticket" ? "SGT" : "SG") : (tipo === "ticket" ? "T" : "F"));
+  : anio >= ANIO_SERIES_SG ? (tipo === "ticket" ? "SGT" : "SG")
+  : tipo === "ticket" ? "T" : anio === ANIO_SERIE_CGB ? "CGB" : "F");
 function formatoNumeroDoc(serie, n, anio) {
   // Series antiguas (hasta 2026): T2026-000001 / F2026-0001.
   if (serie === "T" || serie === "F" || serie === "R") return `${serie}${anio}-${String(n).padStart(serie === "T" ? 6 : 4, "0")}`;
-  // Series nuevas (desde 2027): SGT000001-27 / SG0001-27.
+  // Series nuevas: CGB0013-26 (facturas 2026) / SGT000001-27 / SG0001-27.
   return `${serie}${String(n).padStart(serie === "SGT" ? 6 : 4, "0")}-${String(anio).slice(-2)}`;
 }
-const contadorRef = (serie, anio) => docClub("proshop_config", `contador-${serie}-${anio}`);
+// La serie CGB usa el contador de la app de Finanzas; las demás, el de proshop_config.
+const contadorRef = (serie, anio) => (serie === "CGB"
+  ? docClub("finanzas_config", `contador-CGB-${anio}`)
+  : docClub("proshop_config", `contador-${serie}-${anio}`));
+const minimoContador = (serie, anio) => (serie === "CGB" && anio === ANIO_SERIE_CGB ? MINIMO_CGB_2026 : 0);
+// En el contador compartido con Finanzas solo se toca el campo "ultimo".
+const datosContador = (serie, anio, ultimo) => (serie === "CGB"
+  ? { ultimo }
+  : { ultimo, serie, anio, actualizadoEn: serverTimestamp() });
 const FISCAL_VACIO = { nombreComercial: "Caballero Golf Business", titular: "José Manuel Caballero Fernández", nif: "", direccion: "", cp: "", ciudad: "Ciudad Real", telefono: "692 18 17 48", email: "", web: "shopgolf.eu", direccionTienda: "Carretera Nacional 401, Km. 182 - 13005 - CIUDAD REAL", pie: "Gracias por su compra. Cambios y devoluciones en 15 días con el ticket." };
 function useDatosFiscales() {
   const [fiscal, setFiscal] = useState(FISCAL_VACIO);
@@ -2585,7 +2600,16 @@ function ModalConvertirFactura({ open, onClose, venta, fiscal }) {
     setGuardando(true);
     try {
       const ahora = new Date();
-      const numero = await siguienteNumeroDoc("factura", ahora);
+      let numero;
+      try { numero = await siguienteNumeroDoc("factura", ahora); }
+      catch (e) {
+        if (e?.code === "permission-denied" && serieDoc("factura", ahora.getFullYear()) === "CGB") {
+          alert("Tu usuario no tiene permiso para emitir facturas de la serie CGB. Pídeselo al administrador.");
+          setGuardando(false);
+          return;
+        }
+        throw e;
+      }
       const factura = { numero, fecha: fechaId(ahora), cliente: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, String(v).trim()])) };
       await actualizarDoc("proshop_ventas", venta.id, { factura });
       abrirDocumento(htmlFactura({ ...venta, factura }, fiscal));
@@ -2596,7 +2620,9 @@ function ModalConvertirFactura({ open, onClose, venta, fiscal }) {
   const campo = (k, l, ph) => <Field label={l}><input className={inputCls} value={c[k]} placeholder={ph} onChange={(e) => setC({ ...c, [k]: e.target.value })} /></Field>;
   return (
     <Modal open={open} onClose={onClose} title={`Factura del ticket ${venta.numeroTicket}`}>
-      <p className="text-xs text-[#4B5563] mb-3">Se emitirá una factura con número correlativo de la serie {serieDoc("factura", new Date().getFullYear())} (p. ej. {formatoNumeroDoc(serieDoc("factura", new Date().getFullYear()), 1, new Date().getFullYear())}) que sustituye a la factura simplificada nº {venta.numeroTicket}.</p>
+      {(() => { const a = new Date().getFullYear(), sf = serieDoc("factura", a); return (
+        <p className="text-xs text-[#4B5563] mb-3">Se emitirá una factura con número correlativo de la serie {sf} (p. ej. {formatoNumeroDoc(sf, minimoContador(sf, a) + 1, a)}) que sustituye a la factura simplificada nº {venta.numeroTicket}.</p>
+      ); })()}
       {venta.clienteId && <p className="text-xs text-[#2E7D4F] mb-3">Datos rellenados desde la ficha de {venta.clienteNombre}. Puedes corregirlos antes de emitir.</p>}
       {campo("nombre", "Nombre o razón social *")}
       {campo("nif", "NIF / CIF *")}
@@ -2620,7 +2646,7 @@ function ModalDatosFiscales({ open, onClose, fiscal }) {
   useEffect(() => {
     if (!open) return;
     setF(fiscal);
-    Promise.all([SERIE_FACTURA, SERIE_TICKET].map((s) => getDoc(contadorRef(s, anio)).then((d) => (d.exists() ? Number(d.data().ultimo) || 0 : 0)).catch(() => 0)))
+    Promise.all([SERIE_FACTURA, SERIE_TICKET].map((s) => getDoc(contadorRef(s, anio)).then((d) => Math.max(d.exists() ? Number(d.data().ultimo) || 0 : 0, minimoContador(s, anio))).catch(() => minimoContador(s, anio))))
       .then(([fac, tic]) => { setCont({ [SERIE_FACTURA]: String(fac), [SERIE_TICKET]: String(tic) }); setContIni({ [SERIE_FACTURA]: fac, [SERIE_TICKET]: tic }); });
   }, [open]);
   if (!open) return null;
@@ -2628,23 +2654,28 @@ function ModalDatosFiscales({ open, onClose, fiscal }) {
     const nums = {};
     for (const s of [SERIE_FACTURA, SERIE_TICKET]) {
       const n = Number(cont[s] === "" ? 0 : cont[s]);
-      if (!Number.isInteger(n) || n < 0) { alert(`El último nº de la serie ${s} debe ser un número entero (0 o más).`); return; }
+      const min = minimoContador(s, anio);
+      if (!Number.isInteger(n) || n < min) { alert(`El último nº de la serie ${s} debe ser un número entero (${min} o más).`); return; }
       nums[s] = n;
     }
     setGuardando(true);
     try {
       await guardarDocId("proshop_config", "fiscal", f);
       for (const s of [SERIE_FACTURA, SERIE_TICKET]) {
-        if (nums[s] !== contIni[s]) await setDoc(contadorRef(s, anio), { ultimo: nums[s], serie: s, anio, actualizadoEn: serverTimestamp() }, { merge: true });
+        if (nums[s] !== contIni[s]) await setDoc(contadorRef(s, anio), datosContador(s, anio, nums[s]), { merge: true });
       }
       onClose();
-    } catch (e) { alert("No se pudo guardar: " + (e?.message || e)); }
+    } catch (e) {
+      alert(e?.code === "permission-denied" && SERIE_FACTURA === "CGB"
+        ? "No se pudo guardar: tu usuario no tiene permiso para cambiar el contador de la serie CGB (compartido con Finanzas). Pídeselo al administrador."
+        : "No se pudo guardar: " + (e?.message || e));
+    }
     setGuardando(false);
   }
   const campoCont = (s, l) => (
     <Field label={l}>
-      <input className={inputCls} type="number" min="0" step="1" inputMode="numeric" value={cont[s]} onChange={(e) => setCont({ ...cont, [s]: e.target.value })} />
-      <p className="text-xs text-[#4B5563] mt-1">Siguiente: {formatoNumeroDoc(s, (Number(cont[s]) || 0) + 1, anio)}</p>
+      <input className={inputCls} type="number" min={minimoContador(s, anio)} step="1" inputMode="numeric" value={cont[s]} onChange={(e) => setCont({ ...cont, [s]: e.target.value })} />
+      <p className="text-xs text-[#4B5563] mt-1">Siguiente: {formatoNumeroDoc(s, Math.max(Number(cont[s]) || 0, minimoContador(s, anio)) + 1, anio)}</p>
     </Field>
   );
   const campo = (k, l) => <Field label={l}><input className={inputCls} value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>;
@@ -2660,7 +2691,7 @@ function ModalDatosFiscales({ open, onClose, fiscal }) {
       {campo("direccionTienda", "Dirección del club (sale en el ticket en lugar de la tuya)")}
       {campo("pie", "Texto al pie del ticket")}
       <div className="grid grid-cols-2 gap-3">{campoCont(SERIE_FACTURA, `Último nº factura ${SERIE_FACTURA} (${anio})`)}{campoCont(SERIE_TICKET, `Último nº ticket ${SERIE_TICKET} (${anio})`)}</div>
-      <p className="text-xs text-[#4B5563] mb-3">Hasta el 31/12/2026: series F (facturas) y T (tickets). Desde el 1/1/2027: SG (facturas, SG0001-27) y SGT (tickets, SGT000001-27), empezando en 1.</p>
+      <p className="text-xs text-[#4B5563] mb-3">Tickets: serie T hasta el 31/12/2026. Facturas de 2026: serie CGB (CGB0013-26), con el mismo contador que la app de Finanzas; nunca baja de 12. Las facturas F2026 ya emitidas conservan su número. Desde el 1/1/2027: SG (facturas, SG0001-27) y SGT (tickets, SGT000001-27), empezando en 1.</p>
       <BotonPrimario onClick={guardar} disabled={guardando}>{guardando ? "Guardando…" : "Guardar"}</BotonPrimario>
     </Modal>
   );
