@@ -13,6 +13,7 @@ import {
   sendPasswordResetEmail, createUserWithEmailAndPassword,
 } from "firebase/auth";
 import { TIPOS_DESCUENTO, ALCANCES, alcanceDe, productosDe, estadoCampana, aplicaAProducto, aplicarDescuento, pvpConIVA, precioVigente, validarCampana, textoDescuento } from "./campanas.js";
+import { CATEGORIA_CLASES, pendientesDeAlumno, precioPendiente, cobrosSinEnlazar, cobrarPendientes, enlazarPagado, cobrarSuelto, anularCobro } from "./clases.js";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { PERIODOS, rangoPeriodo, calcularInforme, resumenVentas, aCSV, diaId, cuentaComoVenta } from "./informes.js";
 import { getStorage, ref as refStorage, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
@@ -8167,9 +8168,10 @@ const SECCIONES_INFORME = [
 // (academia/datos → ingresos, categoría «Cursos y grupos»). Así:
 //  · Academia los ve en la ficha del alumno (pagos realizados).
 //  · Finanzas los recoge solo, como ingreso de Academia (JMCF).
+// Las clases y lo que debe cada alumno salen de la agenda de Academia; al cobrar
+// quedan pagadas allí. Una clase pagada no se puede volver a cobrar (ver clases.js).
 // Los tipos de clase y sus precios se guardan en proshop_config/tipos-clase.
 // ════════════════════════════════════════════════════════════════════
-const CATEGORIA_CLASES = "Cursos y grupos";
 const METODOS_CLASE = ["Efectivo", "Tarjeta", "Bizum", "Transferencia"];
 const TIPOS_CLASE_DEFECTO = [
   { id: "curso-hcp", nombre: "Curso HCP (A–E)", precio: 164.95, precioOtros: 174.95, numClases: "", ivaPct: 21, activo: true },
@@ -8190,11 +8192,11 @@ const tipoDeIngreso = (i) => i.tipoClase || String(i.concepto || "Cobro de Acade
 
 // Datos de Academia en vivo (alumnos e ingresos). Solo lectura aquí.
 function useAcademia() {
-  const [estado, setEstado] = useState({ alumnos: [], ingresos: [], cargando: true, error: "" });
+  const [estado, setEstado] = useState({ datos: {}, alumnos: [], ingresos: [], cargando: true, error: "" });
   useEffect(() => {
     const unsub = onSnapshot(doc(db, "academia", "datos"), (snap) => {
       const d = snap.exists() ? snap.data() : {};
-      setEstado({ alumnos: d.alumnos || [], ingresos: d.ingresos || [], cargando: false, error: "" });
+      setEstado({ datos: d, alumnos: d.alumnos || [], ingresos: d.ingresos || [], cargando: false, error: "" });
     }, (err) => { console.warn("Academia:", err); setEstado((e) => ({ ...e, cargando: false, error: String(err?.code || err) })); });
     return () => unsub();
   }, []);
@@ -8213,26 +8215,15 @@ function useTiposClase() {
   return tipos;
 }
 
-// Añade un ingreso al documento de Academia sin pisar nada (transacción).
-async function guardarIngresoClase(ing) {
+// Cambia el documento de Academia sin pisar nada: lee lo último guardado, aplica el
+// cambio y escribe solo los campos que cambian (todo en una transacción).
+async function cambiarAcademia(cambio) {
   const ref = doc(db, "academia", "datos");
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists()) throw new Error("No se encuentra el documento de Academia.");
-    const d = snap.data();
-    const cats = d.categoriasIngreso || [];
-    const upd = { ingresos: [...(d.ingresos || []), ing], _ts: Date.now() };
-    if (!cats.some((x) => (x.nombre || x) === CATEGORIA_CLASES)) upd.categoriasIngreso = [...cats, { nombre: CATEGORIA_CLASES, precio: 0 }];
-    tx.update(ref, upd);
-  });
-}
-async function anularIngresoClase(id) {
-  const ref = doc(db, "academia", "datos");
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(ref);
-    if (!snap.exists()) return;
-    const ingresos = (snap.data().ingresos || []).filter((i) => !(i.id === id && i.origen === "proshop"));
-    tx.update(ref, { ingresos, _ts: Date.now() });
+    const upd = cambio(snap.data());
+    if (upd) tx.update(ref, { ...upd, _ts: Date.now() });
   });
 }
 
@@ -8253,8 +8244,8 @@ function Clases({ academia, tipos, userRole, currentUser, empleados }) {
   const lista = periodoEf === "hoy" ? deHoy : periodoEf === "mes" ? delMes : ingresos;
 
   async function anular(i) {
-    if (!confirm(`¿Anular el cobro «${i.concepto}» de ${euros(importe(i))}? Se quitará también de Academia y de Finanzas.`)) return;
-    try { await anularIngresoClase(i.id); } catch (e) { alert("No se pudo anular: " + (e?.message || e)); }
+    if (!confirm(`¿Anular el cobro «${i.concepto}» de ${euros(importe(i))}? Se quitará también de Academia y de Finanzas${i.cobroId ? ", y la clase volverá a quedar pendiente" : ""}.`)) return;
+    try { await cambiarAcademia((d) => anularCobro(d, i.id)); } catch (e) { alert("No se pudo anular: " + (e?.message || e)); }
   }
 
   return (
@@ -8322,17 +8313,51 @@ function ModalCobroClase({ open, onClose, tipos, academia, currentUser, empleado
   const [importe, setImporte] = useState("");
   const [fecha, setFecha] = useState(fechaId());
   const [nota, setNota] = useState("");
+  const [fechaClase, setFechaClase] = useState(fechaId());
   const [empleadoId, setEmpleadoId] = useState("");
   const [guardando, setGuardando] = useState(false);
+  const [elegidas, setElegidas] = useState({}); // { clave del pendiente: importe escrito, o null = el que toca }
+  const [suelto, setSuelto] = useState(false); // cobrar algo que no está en la agenda
+  const hoy = fechaId();
   const tipo = activos.find((t) => t.id === tipoId);
   const listaEmpleados = (empleados?.datos || []).filter((e) => e.activo !== false);
-  useEffect(() => { if (open) { setTipoId(activos[0]?.id || ""); setAlumno(""); setMetodo("Efectivo"); setFecha(fechaId()); setNota(""); setEmpleadoId(""); } }, [open]);
+  useEffect(() => { if (open) { setTipoId(activos[0]?.id || ""); setAlumno(""); setMetodo("Efectivo"); setFecha(fechaId()); setFechaClase(fechaId()); setNota(""); setEmpleadoId(""); } }, [open]);
   useEffect(() => { if (tipo) setImporte(String(precioClase(tipo, metodo) || "").replace(".", ",")); }, [tipoId, metodo, open]);
   const alumnosOrden = useMemo(() => academia.alumnos.filter((a) => a.activo !== false && a.nombre).map((a) => ({ id: a.id, nombre: String(a.nombre).trim() })).sort((a, b) => a.nombre.localeCompare(b.nombre, "es")), [academia.alumnos]);
   const alumnoSel = alumnosOrden.find((a) => a.nombre.toLowerCase() === alumno.trim().toLowerCase());
-  const total = Math.round(numES(importe) * 100) / 100;
+  const alumnoId = alumnoSel?.id || "";
+  useEffect(() => { setElegidas({}); setSuelto(false); }, [alumnoId, open]);
+  const pendientes = useMemo(() => (open ? pendientesDeAlumno(academia.datos, alumnoId, hoy) : []), [academia.datos, alumnoId, open, hoy]);
+  const sinEnlazar = useMemo(() => (open ? cobrosSinEnlazar(academia.datos, alumnoId) : []), [academia.datos, alumnoId, open]);
+  const deAgenda = pendientes.length > 0 && !suelto;
+  const unaClase = Number(tipo?.numClases) === 1;
+  const importeDe = (p) => (elegidas[p.clave] == null ? precioPendiente(p, metodo) : numES(elegidas[p.clave]));
+  const marcadas = pendientes.filter((p) => p.clave in elegidas);
+  const total = deAgenda ? r2(marcadas.reduce((s, p) => s + importeDe(p), 0)) : Math.round(numES(importe) * 100) / 100;
+  const fmtDia = (f) => (f ? new Date(f + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }) : "—");
+
+  async function guardar(cambio) {
+    setGuardando(true);
+    try { await cambiarAcademia(cambio); return true; }
+    catch (e) { alert(e?.message || String(e)); return false; }
+    finally { setGuardando(false); }
+  }
+  async function yaPagada(p, i) {
+    if (!confirm(`¿El cobro de ${euros(Number(i.importeTotal))} del ${fmtDia(i.fecha)} era de «${p.titulo}» del ${fmtDia(p.fecha)}?\n\nQuedará pagada en la agenda sin cobrar nada más.`)) return;
+    await guardar((d) => enlazarPagado(d, { alumnoId, clave: p.clave, ingresoId: i.id, hoy, nuevoId: idCorto }));
+  }
+  async function cobrarDeAgenda() {
+    if (!marcadas.length) return alert("Marca qué clases se cobran.");
+    if (marcadas.some((p) => !(importeDe(p) > 0))) return alert("Falta el importe de alguna clase.");
+    if (listaEmpleados.length && !empleadoId) return alert("Elige quién cobra.");
+    if (sinEnlazar.length && !confirm(`${alumnoSel.nombre} tiene cobros del Proshop sin asignar a ninguna clase:\n\n${sinEnlazar.map((i) => `· ${fmtDia(i.fecha)}: ${euros(Number(i.importeTotal))} (${tipoDeIngreso(i)})`).join("\n")}\n\n¿Seguro que estas clases NO están ya pagadas?`)) return;
+    const emp = listaEmpleados.find((e) => e.id === empleadoId);
+    const lineas = marcadas.map((p) => ({ clave: p.clave, importe: importeDe(p) }));
+    if (await guardar((d) => cobrarPendientes(d, { alumno: alumnoSel, lineas, metodo, fecha, hoy, nota: nota.trim(), cobradoPor: emp ? emp.nombre : (currentUser?.email || ""), ahora: new Date().toISOString(), nuevoId: idCorto }))) onClose();
+  }
 
   async function cobrar() {
+    if (deAgenda) return cobrarDeAgenda();
     if (!tipo) return alert("Elige el tipo de clase.");
     if (!alumno.trim()) return alert("Escribe el nombre del alumno.");
     if (!(total > 0)) return alert("El importe tiene que ser mayor que 0.");
@@ -8348,37 +8373,61 @@ function ModalCobroClase({ open, onClose, tipos, academia, currentUser, empleado
       importeBase: base, ivaPct, ivaImporte: Math.round((total - base) * 100) / 100,
       retencionPct: 0, retencionImporte: 0, importeTotal: total, metodo,
       origen: "proshop", tipoClaseId: tipo.id, tipoClase: tipo.nombre, numClases: tipo.numClases || "",
+      ...(unaClase ? { fechaClase } : {}),
       nota: nota.trim(), cobradoPor: emp ? emp.nombre : (currentUser?.email || ""), cobradoEn: new Date().toISOString(),
     };
-    setGuardando(true);
-    try {
-      await guardarIngresoClase(ing);
-      onClose();
-    } catch (e) { alert("No se pudo guardar el cobro: " + (e?.message || e)); }
-    setGuardando(false);
+    if (await guardar((d) => cobrarSuelto(d, ing))) onClose();
   }
 
   return (
     <Modal open={open} onClose={onClose} title="Cobrar clase">
       {activos.length === 0 ? <p className="text-sm text-[#4B5563]">No hay tipos de clase activos. José tiene que darlos de alta en «Tipos de clase y precios».</p> : (<>
-        <Field label="Tipo de clase">
-          <select className={inputCls} value={tipoId} onChange={(e) => setTipoId(e.target.value)}>
-            {activos.map((t) => <option key={t.id} value={t.id}>{t.nombre}{numES(t.precio) ? ` · ${euros(t.precio)}` : ""}</option>)}
-          </select>
-        </Field>
         <Field label="Alumno">
           <input className={inputCls} list="lista-alumnos-academia" value={alumno} onChange={(e) => setAlumno(e.target.value)} placeholder="Escribe para buscar en Academia" />
           <datalist id="lista-alumnos-academia">{alumnosOrden.map((a) => <option key={a.id} value={a.nombre} />)}</datalist>
           {alumno.trim() && <span className={cx("block text-xs mt-1", alumnoSel ? "text-[#2E7D4F]" : "text-[#A97B24]")}>{alumnoSel ? "✓ Alumno de Academia: el pago saldrá en su ficha." : "No está en Academia: el cobro se guarda igualmente, sin ficha de alumno."}</span>}
         </Field>
+        {pendientes.length > 0 && (
+          <div className="mb-4 rounded-xl border border-[#E5E7EB] overflow-hidden">
+            <p className="px-3 py-2 text-xs font-semibold text-[#4B5563] bg-[#F9FAFB]">Pendiente en la agenda</p>
+            {pendientes.map((p) => {
+              const marcada = p.clave in elegidas && !suelto;
+              const pagado = sinEnlazar.find((i) => [p.importe, p.importeAlt].some((x) => x > 0 && Math.abs(x - Number(i.importeTotal)) < 0.01));
+              return (
+                <div key={p.clave} className="flex flex-wrap items-center gap-2 px-3 py-2 border-t border-[#F0F1F3] text-sm">
+                  <label className="flex items-center gap-2 flex-1 min-w-[180px] cursor-pointer">
+                    <input type="checkbox" checked={marcada} disabled={suelto || guardando} onChange={() => setElegidas((x) => { const { [p.clave]: ya, ...resto } = x; return p.clave in x ? resto : { ...x, [p.clave]: null }; })} />
+                    <span><b className="font-medium text-[#111827]">{p.titulo}</b><span className="block text-xs text-[#4B5563]">{p.claseId ? "Clase del " : "Desde el "}{fmtDia(p.fecha)}{p.fecha > hoy ? " · próxima" : ""}</span></span>
+                  </label>
+                  {marcada
+                    ? <input aria-label={`Importe de ${p.titulo}`} className={cx(inputCls, "!w-24 text-right")} inputMode="decimal" value={elegidas[p.clave] ?? (precioPendiente(p, metodo) ? String(precioPendiente(p, metodo)).replace(".", ",") : "")} onChange={(e) => setElegidas((x) => ({ ...x, [p.clave]: e.target.value }))} />
+                    : <span className="font-semibold">{p.importe ? euros(precioPendiente(p, metodo)) : "Sin precio"}</span>}
+                  {pagado && !suelto && <button type="button" disabled={guardando} onClick={() => yaPagada(p, pagado)} className="w-full text-left text-xs text-[#A97B24] underline">¿Ya se pagó? Hay un cobro de {euros(Number(pagado.importeTotal))} del {fmtDia(pagado.fecha)} sin asignar. Pulsa para asignarlo.</button>}
+                </div>
+              );
+            })}
+            <label className="flex items-center gap-2 px-3 py-2 border-t border-[#E5E7EB] text-xs text-[#4B5563] cursor-pointer">
+              <input type="checkbox" checked={suelto} onChange={(e) => setSuelto(e.target.checked)} /> Cobrar otra cosa que no está en la lista
+            </label>
+          </div>
+        )}
+        {alumnoSel && pendientes.length === 0 && <p className="mb-4 text-xs text-[#4B5563]">No tiene nada pendiente en la agenda.</p>}
+        {!deAgenda && (
+          <Field label="Tipo de clase">
+            <select className={inputCls} value={tipoId} onChange={(e) => setTipoId(e.target.value)}>
+              {activos.map((t) => <option key={t.id} value={t.id}>{t.nombre}{numES(t.precio) ? ` · ${euros(t.precio)}` : ""}</option>)}
+            </select>
+          </Field>
+        )}
         <Field label="Forma de pago">
           <div className="flex flex-wrap gap-2">
             {METODOS_CLASE.map((m) => <PillFiltro key={m} activo={metodo === m} onClick={() => setMetodo(m)}>{nombreMetodo(m)}</PillFiltro>)}
           </div>
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Importe (€, IVA incl.)"><input className={inputCls} inputMode="decimal" value={importe} onChange={(e) => setImporte(e.target.value)} /></Field>
-          <Field label="Fecha"><input type="date" className={inputCls} value={fecha} onChange={(e) => setFecha(e.target.value || fechaId())} /></Field>
+          {!deAgenda && <Field label="Importe (€, IVA incl.)"><input className={inputCls} inputMode="decimal" value={importe} onChange={(e) => setImporte(e.target.value)} /></Field>}
+          <Field label="Fecha del cobro"><input type="date" className={inputCls} value={fecha} onChange={(e) => setFecha(e.target.value || fechaId())} /></Field>
+          {!deAgenda && unaClase && <Field label="Fecha de la clase"><input type="date" className={inputCls} value={fechaClase} onChange={(e) => setFechaClase(e.target.value || fechaId())} /></Field>}
         </div>
         {listaEmpleados.length > 0 && (
           <Field label="Cobra">
