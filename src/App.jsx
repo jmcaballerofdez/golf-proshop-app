@@ -2989,7 +2989,7 @@ function FiltrosTPV({ filtros, setFiltros, opciones, abierto, setAbierto, numFil
   );
 }
 
-function TPV({ productos, categorias, empleados, clientes, ofertas, bonos, ventaPendiente, onPendienteCargada }) {
+function TPV({ productos, categorias, empleados, clientes, ofertas, bonos, ventaPendiente, onPendienteCargada, visible = true }) {
   const fiscal = useDatosFiscales();
   const [ultimaVenta, setUltimaVenta] = useState(null);
   const [carrito, setCarrito] = useState([]); // [{producto, cantidad}]
@@ -3029,6 +3029,7 @@ function TPV({ productos, categorias, empleados, clientes, ofertas, bonos, venta
   useEffect(() => {
     let buf = "", ultimo = 0;
     const onKey = (e) => {
+      if (!visible) return; // TPV oculto (venta guardada en segundo plano): la pistola no debe añadir al ticket
       const t = e.target, tag = (t?.tagName || "").toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select" || t?.isContentEditable || e.ctrlKey || e.altKey || e.metaKey) return;
       const ahora = Date.now();
@@ -8760,6 +8761,9 @@ export default function App() {
 function AppProshop({ currentUser, userRole }) {
   const [vista, setVista] = useState("panel");
   const [pendienteTPV, setPendienteTPV] = useState(null);
+  // El TPV se queda montado (oculto) al salir de Ventas, para no perder la venta a medias.
+  const [tpvMontado, setTpvMontado] = useState(false);
+  useEffect(() => { if (vista === "ventas") setTpvMontado(true); }, [vista]);
   useEffect(() => {
     const h = (e) => { setPendienteTPV(e.detail); setVista("ventas"); window.scrollTo(0, 0); };
     window.addEventListener("proshop:pendiente-tpv", h);
@@ -8820,7 +8824,11 @@ function AppProshop({ currentUser, userRole }) {
           {vista === "mi_jornada" && userRole === "superadmin" && <MiJornadaVista db={db} app="Proshop" />}
           {vista === "diario" && userRole === "superadmin" && <DiarioVista db={db} F={MI_AGENDA_F} area="Proshop" ink="#1f2a33" soft="#5C6C62" />}
           {vista === "clases" && <Clases academia={academia} tipos={tiposClase} userRole={userRole} currentUser={currentUser} empleados={empleados} />}
-          {vista === "ventas" && <TPV productos={productos} categorias={categorias} empleados={empleados} clientes={clientes} ofertas={ofertas} bonos={bonos} ventaPendiente={pendienteTPV} onPendienteCargada={() => setPendienteTPV(null)} />}
+          {(vista === "ventas" || tpvMontado) && (
+            <div style={{ display: vista === "ventas" ? "contents" : "none" }}>
+              <TPV visible={vista === "ventas"} productos={productos} categorias={categorias} empleados={empleados} clientes={clientes} ofertas={ofertas} bonos={bonos} ventaPendiente={pendienteTPV} onPendienteCargada={() => setPendienteTPV(null)} />
+            </div>
+          )}
           {vista === "caja" && <Caja caja={caja} ventas={ventas} empleados={empleados} esSuper={userRole === "superadmin"} currentUser={currentUser} clasesEfectivo={clasesEfectivoHoy} />}
           {vista === "historial" && <HistorialVentas ventas={ventas} userRole={userRole} clientes={clientes} empleados={empleados} />}
           {vista === "facturas" && ROLES_FACTURAS.includes(userRole) && <FacturasEmitidas ventas={ventas} />}
