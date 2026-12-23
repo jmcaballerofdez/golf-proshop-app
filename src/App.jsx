@@ -831,12 +831,24 @@ function HeroVentas({ totalHoy, ventasHoyCount, ticketMedio, fichadosCount, bajo
 
 // Accesos directos a las categorías de producto, cada una con su propio
 // bloque de color de marca — como las etiquetas de una vitrina física.
-const COLORES_VENTA_RAPIDA = [
-  { bg: FAIRWAY_DEEP, fg: "#FFFFFF" },
-  { bg: GOLD, fg: PRIMARY_DARK },
-  { bg: ACCENT_PROSHOP, fg: "#FFFFFF" },
-  { bg: SIDEBAR_DARK, fg: "#FFFFFF" },
-];
+const COLORES_VENTA_RAPIDA = ["#1E3A5F", "#2563EB", "#9B1C1C", "#0F766E", "#B45309", "#6D28D9"];
+// Dibujos sencillos por familia de artículo (trazo + relleno suave del mismo color).
+function DibujoFamilia({ nombre, color }) {
+  const n = (nombre || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const suave = color + "26";
+  const p = { fill: suave, stroke: color, strokeWidth: 2.2, strokeLinejoin: "round", strokeLinecap: "round" };
+  let dibujo;
+  if (n.includes("palo")) dibujo = (<><line x1="38" y1="5" x2="19" y2="35" stroke={color} strokeWidth="2.6" strokeLinecap="round" /><path d="M8 41 Q8 33 18 34 L27 37 Q30 41 25 44 L11 44 Z" {...p} /><circle cx="39" cy="41" r="3.5" {...p} /></>);
+  else if (n.includes("bola")) dibujo = (<><circle cx="24" cy="24" r="17" {...p} /><circle cx="18" cy="19" r="1.6" fill={color} /><circle cx="25" cy="16" r="1.6" fill={color} /><circle cx="31" cy="22" r="1.6" fill={color} /><circle cx="22" cy="25" r="1.6" fill={color} /><circle cx="29" cy="30" r="1.6" fill={color} /><circle cx="17" cy="31" r="1.6" fill={color} /></>);
+  else if (n.includes("guante")) dibujo = (<><path d="M13 24 L13 12 Q13 9 16 9 Q19 9 19 12 L19 8 Q19 5 22 5 Q25 5 25 8 L25 8.5 Q25 6 28 6 Q31 6 31 9 L31 12 Q34 11 35 13 L35 28 Q35 41 24 43 Q13 41 13 30 Z" {...p} /><path d="M13 24 Q8 22 8 27 Q9 33 14 33" {...p} /><line x1="19" y1="14" x2="19" y2="22" stroke={color} strokeWidth="1.6" strokeLinecap="round" /><line x1="25" y1="13" x2="25" y2="22" stroke={color} strokeWidth="1.6" strokeLinecap="round" /></>);
+  else if (n.includes("ropa") || n.includes("textil") || n.includes("prenda") || n.includes("polo") || n.includes("camis")) dibujo = (<><path d="M16 8 L6 14 L11 23 L16 20 L16 41 L32 41 L32 20 L37 23 L42 14 L32 8 Q24 15 16 8 Z" {...p} /><line x1="24" y1="14" x2="24" y2="22" stroke={color} strokeWidth="1.8" strokeLinecap="round" /></>);
+  else if (n.includes("calzado") || n.includes("zapato") || n.includes("zapatilla")) dibujo = (<><path d="M5 31 L5 22 L16 21 L22 28 L40 30 Q45 31 45 36 L45 39 L5 39 Z" {...p} /><line x1="5" y1="35" x2="45" y2="35" stroke={color} strokeWidth="1.6" /><line x1="12" y1="25" x2="14" y2="29" stroke={color} strokeWidth="1.6" strokeLinecap="round" /><line x1="16" y1="24" x2="18" y2="28" stroke={color} strokeWidth="1.6" strokeLinecap="round" /></>);
+  else if (n.includes("gorra") || n.includes("visera") || n.includes("sombrero")) dibujo = (<><path d="M9 29 Q9 11 26 11 Q40 11 40 29 Z" {...p} /><path d="M29 29 L46 31 Q46 36 38 35 L27 32 Z" {...p} /><circle cx="25" cy="10" r="2" fill={color} /></>);
+  else if (n.includes("bolsa") || n.includes("carro") || n.includes("bag")) dibujo = (<><line x1="20" y1="4" x2="20" y2="14" stroke={color} strokeWidth="2.2" strokeLinecap="round" /><line x1="27" y1="3" x2="27" y2="14" stroke={color} strokeWidth="2.2" strokeLinecap="round" /><path d="M14 14 H34 V40 Q34 45 29 45 H19 Q14 45 14 40 Z" {...p} /><line x1="14" y1="24" x2="34" y2="24" stroke={color} strokeWidth="1.6" /></>);
+  else if (n.includes("accesor") || n.includes("tee") || n.includes("complement")) dibujo = (<><circle cx="24" cy="12" r="7" {...p} /><path d="M17 22 H31 L26 28 V43 H22 V28 Z" {...p} /></>);
+  else dibujo = <Tag size={30} color={color} strokeWidth={1.9} x="9" y="9" />;
+  return <svg viewBox="0 0 48 48" width="46" height="46" aria-hidden="true">{dibujo}</svg>;
+}
 function VentaRapida({ categorias, onAbrir }) {
   const destacadas = categorias.datos.slice(0, 4);
   return (
@@ -844,26 +856,26 @@ function VentaRapida({ categorias, onAbrir }) {
       <p className="text-[12px] font-semibold tracking-[0.04em] text-[#111827] mb-3">VENTA RÁPIDA</p>
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
         {destacadas.map((c, i) => {
-          const tono = COLORES_VENTA_RAPIDA[i % COLORES_VENTA_RAPIDA.length];
+          const color = COLORES_VENTA_RAPIDA[i % COLORES_VENTA_RAPIDA.length];
           return (
             <button
               key={c.id}
               onClick={onAbrir}
-              className="flex flex-col items-center gap-2 rounded-xl py-4 px-2 hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(6,16,28,0.16)] transition-all duration-200"
-              style={{ background: tono.bg, color: tono.fg }}
+              className="flex flex-col items-center gap-2 rounded-xl py-4 px-2 bg-white border border-[#E5E7EB] hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(6,16,28,0.14)] transition-all duration-200"
+              style={{ borderBottom: `3px solid ${color}` }}
             >
-              <Tag size={19} strokeWidth={1.9} />
-              <span className="text-xs font-medium text-center leading-tight">{c.nombre}</span>
+              <DibujoFamilia nombre={c.nombre} color={color} />
+              <span className="text-sm font-semibold text-center leading-tight text-[#111827]">{c.nombre}</span>
             </button>
           );
         })}
         <button
           onClick={onAbrir}
-          className="flex flex-col items-center justify-center gap-2 rounded-xl py-4 px-2 font-semibold hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(62,124,184,0.28)] transition-all duration-200"
-          style={{ background: `linear-gradient(135deg, ${GOLD_BRIGHT}, ${GOLD})`, color: PRIMARY_DARK }}
+          className="flex flex-col items-center justify-center gap-2 rounded-xl py-4 px-2 font-semibold hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(6,16,28,0.2)] transition-all duration-200"
+          style={{ background: "#111827", color: "#FFFFFF" }}
         >
-          <ShoppingCart size={19} strokeWidth={2} />
-          <span className="text-xs">Abrir TPV</span>
+          <ShoppingCart size={26} strokeWidth={2} />
+          <span className="text-sm">Abrir TPV</span>
         </button>
       </div>
     </div>
