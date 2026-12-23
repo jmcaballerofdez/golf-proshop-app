@@ -714,24 +714,24 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
       {abierto && <div className="fixed inset-0 bg-black/40 z-30 lg:hidden" onClick={() => setAbierto(false)} />}
       <aside
         className={cx(
-          "fixed lg:sticky lg:top-0 lg:h-screen lg:self-start inset-y-0 left-0 z-40 w-64 flex-shrink-0 text-[#111827] bg-white border-r border-[#E5E7EB] flex flex-col transition-transform",
+          "fixed lg:sticky lg:top-0 lg:h-screen lg:self-start inset-y-0 left-0 z-40 w-56 flex-shrink-0 text-[#111827] bg-white border-r border-[#E5E7EB] flex flex-col transition-transform",
           abierto ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         )}
         
       >
-        <div className="px-6 py-6">
+        <div className="px-4 py-3">
           <div className="flex items-center gap-3">
-            <img src={LOGO_GOLFB_AZUL} alt="Golf B" style={{ height: 42, objectFit: "contain" }} />
-            <div className="w-px h-8" style={{ background: GOLD_SOFT }} />
-            <img src={LOGO_GCR} alt="Golf Ciudad Real" style={{ height: 42, objectFit: "contain", borderRadius: 6 }} />
+            <img src={LOGO_GOLFB_AZUL} alt="Golf B" style={{ height: 30, objectFit: "contain" }} />
+            <div className="w-px h-6" style={{ background: GOLD_SOFT }} />
+            <img src={LOGO_GCR} alt="Golf Ciudad Real" style={{ height: 30, objectFit: "contain", borderRadius: 6 }} />
           </div>
-          <p className="text-[10.5px] mt-3 uppercase tracking-[0.2em] font-semibold text-[#6B7280]">Proshop &amp; Recepción</p>
-          <div className="mt-5 h-px" style={{ background: `linear-gradient(90deg, ${GOLD_SOFT}, transparent)` }} />
+          <p className="text-[9.5px] mt-2 uppercase tracking-[0.16em] font-semibold text-[#6B7280]">Proshop &amp; Recepción</p>
+          <div className="mt-3 h-px" style={{ background: `linear-gradient(90deg, ${GOLD_SOFT}, transparent)` }} />
         </div>
-        <nav className="flex-1 min-h-0 overflow-y-auto px-3 space-y-6 mt-2">
+        <nav className="flex-1 min-h-0 overflow-y-auto px-2 space-y-3 mt-1">
           {NAV_GROUPS.map((g0) => { const g = { ...g0, items: g0.items.filter((it) => (!it.soloSuper || userRole === "superadmin") && (!it.roles || it.roles.includes(userRole))) }; return (
             <div key={g.label}>
-              <p className="text-[#9CA3AF] text-[10px] font-semibold uppercase tracking-[0.14em] px-3.5 mb-2">{g.label}</p>
+              <p className="text-[#9CA3AF] text-[9.5px] font-semibold uppercase tracking-[0.14em] px-3 mb-1">{g.label}</p>
               <div className="space-y-0.5">
                 {g.items.map(({ id, label, Icon }) => {
                   const activo = vista === id;
@@ -740,7 +740,7 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
                       key={id}
                       onClick={() => { setVista(id); setAbierto(false); }}
                       className={cx(
-                        "relative w-full flex items-center gap-3 pl-3.5 pr-3 py-2.5 rounded-lg text-sm font-medium transition-colors",
+                        "relative w-full flex items-center gap-2.5 pl-3 pr-2 py-1.5 rounded-lg text-[13px] font-medium transition-colors",
                         activo ? "text-[#111827] font-semibold" : "text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]"
                       )}
                       style={activo ? { background: "#EFF3FE" } : {}}
@@ -748,7 +748,7 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
                       {activo && (
                         <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full" style={{ background: GOLD }} />
                       )}
-                      <Icon size={18} strokeWidth={1.9} style={{ color: activo ? GOLD : "#6B7280" }} />
+                      <Icon size={16} strokeWidth={1.9} style={{ color: activo ? GOLD : "#6B7280" }} />
                       {label}
                     </button>
                   );
@@ -763,7 +763,7 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
           </a>
         )}
         {currentUser && (
-          <div className="px-6 py-3.5 border-t border-[#E5E7EB] flex items-center justify-between gap-2">
+          <div className="px-4 py-2 border-t border-[#E5E7EB] flex items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="text-[10px] text-[#9CA3AF] uppercase font-semibold tracking-wider">{etiquetasRol[userRole] || userRole}</p>
               <p className="text-xs text-[#374151] truncate">{currentUser.email}</p>
@@ -773,7 +773,7 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
             </button>
           </div>
         )}
-        <div className="px-6 py-4 border-t border-[#E5E7EB] mt-auto">
+        <div className="px-4 py-2 border-t border-[#E5E7EB] mt-auto">
           <p className="text-[10px] text-[#9CA3AF] uppercase font-semibold mb-0.5 tracking-wider">Club</p>
           <p className="font-medium text-sm text-[#374151] truncate">Golf Ciudad Real C.D.</p>
         </div>
