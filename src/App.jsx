@@ -647,10 +647,6 @@ const NAV_GROUPS = [
     { id: "bonos", label: "Bonos regalo", Icon: Gift },
     { id: "fichajes", label: "Fichajes", Icon: Clock },
   ]},
-  { label: "Tienda online", items: [
-    { id: "pedidos_web", label: "Pedidos web", Icon: ShoppingCart, soloSuper: true },
-    { id: "clientes_web", label: "Clientes web", Icon: Contact, soloSuper: true },
-  ]},
   { label: "Catálogo", items: [
     { id: "productos", label: "Productos", Icon: Package },
     { id: "ofertas", label: "Ofertas", Icon: Tag },
@@ -658,6 +654,10 @@ const NAV_GROUPS = [
     { id: "entradas", label: "Entradas de mercancía", Icon: Truck },
     { id: "inventario", label: "Inventario", Icon: ClipboardCheck },
     { id: "movimientos", label: "Movimientos de stock", Icon: ArrowLeftRight },
+  ]},
+  { label: "Tienda online", items: [
+    { id: "pedidos_web", label: "Pedidos web", Icon: ShoppingCart, soloSuper: true },
+    { id: "clientes_web", label: "Clientes web", Icon: Contact, soloSuper: true },
   ]},
   { label: "Control", items: [
     { id: "informes", label: "Informes", Icon: BarChart3, soloSuper: true },
