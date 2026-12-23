@@ -679,9 +679,9 @@ const GOLFB_APPS = [
 ];
 function AppSwitcher({ actual }) {
   return (
-    <div className="px-6 pb-4">
-      <p className="text-[10px] text-[#9CA3AF] uppercase font-semibold mb-2.5 tracking-wider">Cambiar de app</p>
-      <div className="flex items-center gap-2">
+    <div className="px-3 pb-2">
+      <p className="text-[8.5px] text-[#9CA3AF] uppercase font-semibold mb-1.5 tracking-wider">Cambiar de app</p>
+      <div className="flex flex-wrap items-center gap-1">
         {GOLFB_APPS.map((app) => {
           const esActual = app.id === actual;
           return (
@@ -692,13 +692,13 @@ function AppSwitcher({ actual }) {
               rel="noopener noreferrer"
               title={app.nombre}
               className={cx(
-                "w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0",
-                esActual ? "ring-2 ring-offset-2 ring-[#111827]/40 cursor-default" : "opacity-60 hover:opacity-100 hover:scale-110"
+                "w-6 h-6 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0",
+                esActual ? "ring-2 ring-offset-1 ring-[#111827]/40 cursor-default" : "opacity-60 hover:opacity-100 hover:scale-110"
               )}
               style={{ background: `${app.color}` }}
               onClick={(e) => { if (esActual) e.preventDefault(); }}
             >
-              <app.Icon size={15} color="white" strokeWidth={2} />
+              <app.Icon size={12} color="white" strokeWidth={2} />
             </a>
           );
         })}
@@ -714,24 +714,24 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
       {abierto && <div className="fixed inset-0 bg-black/40 z-30 lg:hidden" onClick={() => setAbierto(false)} />}
       <aside
         className={cx(
-          "fixed lg:sticky lg:top-0 lg:h-screen lg:self-start inset-y-0 left-0 z-40 w-56 flex-shrink-0 text-[#111827] bg-white border-r border-[#E5E7EB] flex flex-col transition-transform",
+          "fixed lg:sticky lg:top-0 lg:h-screen lg:self-start inset-y-0 left-0 z-40 w-48 flex-shrink-0 text-[#111827] bg-white border-r border-[#E5E7EB] flex flex-col transition-transform",
           abierto ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         )}
         
       >
-        <div className="px-4 py-3">
-          <div className="flex items-center gap-3">
-            <img src={LOGO_GOLFB_AZUL} alt="Golf B" style={{ height: 30, objectFit: "contain" }} />
-            <div className="w-px h-6" style={{ background: GOLD_SOFT }} />
-            <img src={LOGO_GCR} alt="Golf Ciudad Real" style={{ height: 30, objectFit: "contain", borderRadius: 6 }} />
+        <div className="px-3 py-2">
+          <div className="flex items-center gap-2">
+            <img src={LOGO_GOLFB_AZUL} alt="Golf B" style={{ height: 22, objectFit: "contain" }} />
+            <div className="w-px h-4" style={{ background: GOLD_SOFT }} />
+            <img src={LOGO_GCR} alt="Golf Ciudad Real" style={{ height: 22, objectFit: "contain", borderRadius: 6 }} />
           </div>
-          <p className="text-[9.5px] mt-2 uppercase tracking-[0.16em] font-semibold text-[#6B7280]">Proshop &amp; Recepción</p>
-          <div className="mt-3 h-px" style={{ background: `linear-gradient(90deg, ${GOLD_SOFT}, transparent)` }} />
+          <p className="text-[8.5px] mt-1.5 uppercase tracking-[0.12em] font-semibold text-[#6B7280]">Proshop &amp; Recepción</p>
+          <div className="mt-2 h-px" style={{ background: `linear-gradient(90deg, ${GOLD_SOFT}, transparent)` }} />
         </div>
-        <nav className="flex-1 min-h-0 overflow-y-auto px-2 space-y-3 mt-1">
+        <nav className="flex-1 min-h-0 overflow-y-auto px-1.5 space-y-2 mt-0.5">
           {NAV_GROUPS.map((g0) => { const g = { ...g0, items: g0.items.filter((it) => (!it.soloSuper || userRole === "superadmin") && (!it.roles || it.roles.includes(userRole))) }; return (
             <div key={g.label}>
-              <p className="text-[#9CA3AF] text-[9.5px] font-semibold uppercase tracking-[0.14em] px-3 mb-1">{g.label}</p>
+              <p className="text-[#9CA3AF] text-[8.5px] font-semibold uppercase tracking-[0.12em] px-2.5 mb-0.5">{g.label}</p>
               <div className="space-y-0.5">
                 {g.items.map(({ id, label, Icon }) => {
                   const activo = vista === id;
@@ -740,7 +740,7 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
                       key={id}
                       onClick={() => { setVista(id); setAbierto(false); }}
                       className={cx(
-                        "relative w-full flex items-center gap-2.5 pl-3 pr-2 py-1.5 rounded-lg text-[13px] font-medium transition-colors",
+                        "relative w-full flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-md text-xs font-medium transition-colors",
                         activo ? "text-[#111827] font-semibold" : "text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]"
                       )}
                       style={activo ? { background: "#EFF3FE" } : {}}
@@ -748,7 +748,7 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
                       {activo && (
                         <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full" style={{ background: GOLD }} />
                       )}
-                      <Icon size={16} strokeWidth={1.9} style={{ color: activo ? GOLD : "#6B7280" }} />
+                      <Icon size={14} strokeWidth={1.9} style={{ color: activo ? GOLD : "#6B7280" }} />
                       {label}
                     </button>
                   );
@@ -763,7 +763,7 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
           </a>
         )}
         {currentUser && (
-          <div className="px-4 py-2 border-t border-[#E5E7EB] flex items-center justify-between gap-2">
+          <div className="px-3 py-1.5 border-t border-[#E5E7EB] flex items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="text-[10px] text-[#9CA3AF] uppercase font-semibold tracking-wider">{etiquetasRol[userRole] || userRole}</p>
               <p className="text-xs text-[#374151] truncate">{currentUser.email}</p>
@@ -773,7 +773,7 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
             </button>
           </div>
         )}
-        <div className="px-4 py-2 border-t border-[#E5E7EB] mt-auto">
+        <div className="px-3 py-1.5 border-t border-[#E5E7EB] mt-auto">
           <p className="text-[10px] text-[#9CA3AF] uppercase font-semibold mb-0.5 tracking-wider">Club</p>
           <p className="font-medium text-sm text-[#374151] truncate">Golf Ciudad Real C.D.</p>
         </div>
