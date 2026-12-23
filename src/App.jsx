@@ -635,7 +635,7 @@ function ModuloDesactivado({ email }) {
 // SIDEBAR
 // ════════════════════════════════════════════════════════════════════
 const NAV_GROUPS = [
-  { label: "Principal", items: [{ id: "panel", label: "Panel", Icon: LayoutDashboard }, { id: "mi_agenda", label: "Mi agenda", Icon: Calendar, soloSuper: true }, { id: "mi_tareas", label: "Mis tareas", Icon: ClipboardCheck, soloSuper: true }, { id: "mi_jornada", label: "Mi jornada", Icon: Clock, soloSuper: true }, { id: "diario", label: "Diario", Icon: BookOpen, soloSuper: true }] },
+  { label: "Principal", items: [{ id: "panel", label: "Panel", Icon: LayoutDashboard, soloSuper: true }, { id: "mi_agenda", label: "Mi agenda", Icon: Calendar, soloSuper: true }, { id: "mi_tareas", label: "Mis tareas", Icon: ClipboardCheck, soloSuper: true }, { id: "mi_jornada", label: "Mi jornada", Icon: Clock, soloSuper: true }, { id: "diario", label: "Diario", Icon: BookOpen, soloSuper: true }] },
   { label: "Operativa", items: [
     { id: "ventas", label: "Ventas (TPV)", Icon: ShoppingCart },
     { id: "clases", label: "Clases", Icon: GraduationCap },
@@ -729,7 +729,7 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
           <div className="mt-2 h-px" style={{ background: `linear-gradient(90deg, ${GOLD_SOFT}, transparent)` }} />
         </div>
         <nav className="flex-1 min-h-0 overflow-y-auto px-1.5 space-y-2 mt-0.5">
-          {NAV_GROUPS.map((g0) => { const g = { ...g0, items: g0.items.filter((it) => (!it.soloSuper || userRole === "superadmin") && (!it.roles || it.roles.includes(userRole))) }; return (
+          {NAV_GROUPS.map((g0) => { const g = { ...g0, items: g0.items.filter((it) => (!it.soloSuper || userRole === "superadmin") && (!it.roles || it.roles.includes(userRole))) }; if (g.items.length === 0) return null; return (
             <div key={g.label}>
               <p className="text-[#9CA3AF] text-[8.5px] font-semibold uppercase tracking-[0.12em] px-2.5 mb-0.5">{g.label}</p>
               <div className="space-y-0.5">
@@ -8759,7 +8759,7 @@ export default function App() {
 }
 
 function AppProshop({ currentUser, userRole }) {
-  const [vista, setVista] = useState("panel");
+  const [vista, setVista] = useState(userRole === "superadmin" ? "panel" : "ventas");
   const [pendienteTPV, setPendienteTPV] = useState(null);
   // El TPV se queda montado (oculto) al salir de Ventas, para no perder la venta a medias.
   const [tpvMontado, setTpvMontado] = useState(false);
@@ -8808,7 +8808,7 @@ function AppProshop({ currentUser, userRole }) {
         <TopBar setAbierto={setSidebarAbierto} titulo={titulos[vista]} />
         <main className="p-5 md:p-12 max-w-7xl mx-auto">
           {userRole === "superadmin" && <AvisoTareas db={db} F={MI_AGENDA_F} onIr={() => setVista("mi_tareas")} />}
-          {vista === "panel" && (
+          {vista === "panel" && userRole === "superadmin" && (
             <Panel
               ventas={ventas}
               productos={productos}
