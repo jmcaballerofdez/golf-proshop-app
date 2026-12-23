@@ -832,23 +832,94 @@ function HeroVentas({ totalHoy, ventasHoyCount, ticketMedio, fichadosCount, bajo
 // Accesos directos a las categorías de producto, cada una con su propio
 // bloque de color de marca — como las etiquetas de una vitrina física.
 const COLORES_VENTA_RAPIDA = ["#1E3A5F", "#2563EB", "#9B1C1C", "#0F766E", "#B45309", "#6D28D9"];
-// Dibujos sencillos por familia de artículo (trazo + relleno suave del mismo color).
+// Dibujos por familia de artículo (ilustraciones propias en SVG).
+const INK_DIBUJO = "#1F2937";
 function DibujoFamilia({ nombre, color }) {
   const n = (nombre || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const suave = color + "26";
-  const p = { fill: suave, stroke: color, strokeWidth: 2.2, strokeLinejoin: "round", strokeLinecap: "round" };
-  let dibujo;
-  if (n.includes("palo")) dibujo = (<><line x1="38" y1="5" x2="19" y2="35" stroke={color} strokeWidth="2.6" strokeLinecap="round" /><path d="M8 41 Q8 33 18 34 L27 37 Q30 41 25 44 L11 44 Z" {...p} /><circle cx="39" cy="41" r="3.5" {...p} /></>);
-  else if (n.includes("bola")) dibujo = (<><circle cx="24" cy="24" r="17" {...p} /><circle cx="18" cy="19" r="1.6" fill={color} /><circle cx="25" cy="16" r="1.6" fill={color} /><circle cx="31" cy="22" r="1.6" fill={color} /><circle cx="22" cy="25" r="1.6" fill={color} /><circle cx="29" cy="30" r="1.6" fill={color} /><circle cx="17" cy="31" r="1.6" fill={color} /></>);
-  else if (n.includes("guante")) dibujo = (<><path d="M13 24 L13 12 Q13 9 16 9 Q19 9 19 12 L19 8 Q19 5 22 5 Q25 5 25 8 L25 8.5 Q25 6 28 6 Q31 6 31 9 L31 12 Q34 11 35 13 L35 28 Q35 41 24 43 Q13 41 13 30 Z" {...p} /><path d="M13 24 Q8 22 8 27 Q9 33 14 33" {...p} /><line x1="19" y1="14" x2="19" y2="22" stroke={color} strokeWidth="1.6" strokeLinecap="round" /><line x1="25" y1="13" x2="25" y2="22" stroke={color} strokeWidth="1.6" strokeLinecap="round" /></>);
-  else if (n.includes("ropa") || n.includes("textil") || n.includes("prenda") || n.includes("polo") || n.includes("camis")) dibujo = (<><path d="M16 8 L6 14 L11 23 L16 20 L16 41 L32 41 L32 20 L37 23 L42 14 L32 8 Q24 15 16 8 Z" {...p} /><line x1="24" y1="14" x2="24" y2="22" stroke={color} strokeWidth="1.8" strokeLinecap="round" /></>);
-  else if (n.includes("calzado") || n.includes("zapato") || n.includes("zapatilla")) dibujo = (<><path d="M5 31 L5 22 L16 21 L22 28 L40 30 Q45 31 45 36 L45 39 L5 39 Z" {...p} /><line x1="5" y1="35" x2="45" y2="35" stroke={color} strokeWidth="1.6" /><line x1="12" y1="25" x2="14" y2="29" stroke={color} strokeWidth="1.6" strokeLinecap="round" /><line x1="16" y1="24" x2="18" y2="28" stroke={color} strokeWidth="1.6" strokeLinecap="round" /></>);
-  else if (n.includes("gorra") || n.includes("visera") || n.includes("sombrero")) dibujo = (<><path d="M9 29 Q9 11 26 11 Q40 11 40 29 Z" {...p} /><path d="M29 29 L46 31 Q46 36 38 35 L27 32 Z" {...p} /><circle cx="25" cy="10" r="2" fill={color} /></>);
-  else if (n.includes("bolsa") || n.includes("carro") || n.includes("bag")) dibujo = (<><line x1="20" y1="4" x2="20" y2="14" stroke={color} strokeWidth="2.2" strokeLinecap="round" /><line x1="27" y1="3" x2="27" y2="14" stroke={color} strokeWidth="2.2" strokeLinecap="round" /><path d="M14 14 H34 V40 Q34 45 29 45 H19 Q14 45 14 40 Z" {...p} /><line x1="14" y1="24" x2="34" y2="24" stroke={color} strokeWidth="1.6" /></>);
-  else if (n.includes("accesor") || n.includes("tee") || n.includes("complement")) dibujo = (<><circle cx="24" cy="12" r="7" {...p} /><path d="M17 22 H31 L26 28 V43 H22 V28 Z" {...p} /></>);
-  else dibujo = <Tag size={30} color={color} strokeWidth={1.9} x="9" y="9" />;
-  return <svg viewBox="0 0 48 48" width="46" height="46" aria-hidden="true">{dibujo}</svg>;
+  const st = { stroke: INK_DIBUJO, strokeWidth: 1.8, strokeLinejoin: "round", strokeLinecap: "round" };
+  const defs = (
+    <defs>
+      <radialGradient id="dfBola" cx="35%" cy="30%" r="75%"><stop offset="0" stopColor="#FFFFFF" /><stop offset="1" stopColor="#D5DBE3" /></radialGradient>
+      <linearGradient id="dfAcero" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#F3F4F6" /><stop offset="1" stopColor="#9CA3AF" /></linearGradient>
+      <linearGradient id="dfPiel" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#FFFFFF" /><stop offset="1" stopColor="#E5E7EB" /></linearGradient>
+      <clipPath id="dfClipBola"><circle cx="32" cy="30" r="20" /></clipPath>
+    </defs>
+  );
+  let d;
+  if (n.includes("palo")) d = (<>
+    <ellipse cx="38" cy="58" rx="16" ry="3" fill="#0000001A" />
+    <line x1="49" y1="5" x2="27" y2="43" stroke="#6B7280" strokeWidth="3" strokeLinecap="round" />
+    <line x1="49" y1="5" x2="45" y2="12" stroke={INK_DIBUJO} strokeWidth="6" strokeLinecap="round" />
+    <path d="M17 44 L28 41 L44 49 Q47 52 44 55 L22 56 Q15 55 15 50 Z" fill="url(#dfAcero)" {...st} />
+    <line x1="22" y1="48" x2="40" y2="52" stroke="#6B7280" strokeWidth="1.2" /><line x1="21" y1="51.5" x2="41" y2="54" stroke="#6B7280" strokeWidth="1.2" />
+    <circle cx="52" cy="53" r="5" fill="url(#dfBola)" {...st} strokeWidth="1.4" />
+    <rect x="43" y="14" width="6" height="3" rx="1.5" fill={color} transform="rotate(-30 46 15)" />
+  </>);
+  else if (n.includes("bola")) d = (<>
+    {defs}
+    <ellipse cx="32" cy="55" rx="15" ry="3" fill="#0000001A" />
+    <circle cx="32" cy="30" r="20" fill="url(#dfBola)" {...st} />
+    <g clipPath="url(#dfClipBola)" fill="#9CA3AF">
+      {[[22, 20], [30, 17], [38, 20], [46, 25], [18, 28], [26, 26], [34, 26], [42, 31], [22, 36], [30, 34], [38, 38], [46, 38], [26, 43], [34, 45], [18, 42], [42, 45]].map(([x, y], i) => <circle key={i} cx={x} cy={y} r="1.7" />)}
+    </g>
+    <path d="M18 21 Q22 12 31 11" fill="none" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" />
+    <circle cx="32" cy="30" r="20" fill="none" stroke={color} strokeWidth="0" />
+  </>);
+  else if (n.includes("guante")) d = (<>
+    {defs}
+    <ellipse cx="32" cy="58" rx="16" ry="3" fill="#0000001A" />
+    <path d="M16 34 L14 22 Q13 19 16 19 Q19 19 19 22 L19 14 Q19 11 22 11 Q25 11 25 14 L25 11 Q25 8 28 8 Q31 8 31 11 L31 13 Q31 10 34 10 Q37 10 37 13 L38 28 Q42 28 44 31 L42 40 Q40 52 32 56 L24 56 Q15 52 16 34 Z" fill="url(#dfPiel)" {...st} />
+    <path d="M16 34 Q9 31 8 37 Q9 45 17 46" fill="url(#dfPiel)" {...st} />
+    <rect x="22" y="46" width="22" height="9" rx="2" fill={color} {...st} />
+    <line x1="27" y1="50.5" x2="39" y2="50.5" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
+    <path d="M22 22 L22 30 M28 20 L28 30 M34 22 L34 30" stroke="#9CA3AF" strokeWidth="1.3" strokeLinecap="round" fill="none" />
+  </>);
+  else if (n.includes("ropa") || n.includes("textil") || n.includes("prenda") || n.includes("polo") || n.includes("camis")) d = (<>
+    <ellipse cx="32" cy="58" rx="17" ry="3" fill="#0000001A" />
+    <path d="M22 9 L8 17 L13 29 L21 26 L21 54 L43 54 L43 26 L51 29 L56 17 L42 9 Q32 17 22 9 Z" fill={color} {...st} />
+    <path d="M22 9 Q32 17 42 9 L38 7 Q32 12 26 7 Z" fill="#FFFFFF" {...st} />
+    <line x1="32" y1="13" x2="32" y2="26" stroke={INK_DIBUJO} strokeWidth="1.6" />
+    <circle cx="32" cy="18" r="1.3" fill="#FFFFFF" /><circle cx="32" cy="23" r="1.3" fill="#FFFFFF" />
+    <path d="M9 19 L14 28 M55 19 L50 28" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" />
+  </>);
+  else if (n.includes("calzado") || n.includes("zapato") || n.includes("zapatilla")) d = (<>
+    <ellipse cx="32" cy="57" rx="24" ry="3" fill="#0000001A" />
+    <path d="M6 38 L6 24 Q6 20 10 20 L22 21 Q26 29 36 32 L50 35 Q58 37 58 44 L58 48 L6 48 Z" fill="url(#dfPiel)" {...st} />
+    <path d="M6 44 L58 44 L58 50 Q58 52 56 52 L8 52 Q6 52 6 50 Z" fill={INK_DIBUJO} {...st} />
+    <path d="M12 26 Q22 36 44 40" fill="none" stroke={color} strokeWidth="4" strokeLinecap="round" />
+    <path d="M24 24 L28 21 M29 27 L33 24 M34 30 L38 27" stroke={INK_DIBUJO} strokeWidth="1.6" strokeLinecap="round" />
+    {[12, 22, 32, 42, 52].map((x) => <path key={x} d={`M${x - 2} 52 L${x} 56 L${x + 2} 52`} fill="#6B7280" stroke={INK_DIBUJO} strokeWidth="1" />)}
+  </>);
+  else if (n.includes("gorra") || n.includes("visera") || n.includes("sombrero")) d = (<>
+    <ellipse cx="32" cy="57" rx="22" ry="3" fill="#0000001A" />
+    <path d="M10 40 Q10 14 33 14 Q54 14 54 40 Z" fill={color} {...st} />
+    <path d="M33 14 Q26 26 27 40 M33 14 Q42 26 42 40" fill="none" stroke="#FFFFFF55" strokeWidth="1.6" />
+    <path d="M33 14 Q26 26 27 40 M33 14 Q42 26 42 40" fill="none" stroke={INK_DIBUJO} strokeWidth="1" opacity=".4" />
+    <path d="M34 40 L60 42 Q62 50 52 50 L38 47 Z" fill={color} {...st} />
+    <path d="M10 40 L54 40" stroke={INK_DIBUJO} strokeWidth="1.8" />
+    <circle cx="33" cy="13" r="2.6" fill="#FFFFFF" {...st} strokeWidth="1.4" />
+  </>);
+  else if (n.includes("bolsa") || n.includes("carro") || n.includes("bag")) d = (<>
+    <ellipse cx="32" cy="58" rx="14" ry="3" fill="#0000001A" />
+    <line x1="24" y1="6" x2="26" y2="20" stroke="#6B7280" strokeWidth="2.4" strokeLinecap="round" /><circle cx="24" cy="6" r="3.4" fill="#E5E7EB" {...st} strokeWidth="1.4" />
+    <line x1="32" y1="4" x2="32" y2="20" stroke="#6B7280" strokeWidth="2.4" strokeLinecap="round" /><circle cx="32" cy="5" r="3.6" fill={color} {...st} strokeWidth="1.4" />
+    <line x1="40" y1="6" x2="38" y2="20" stroke="#6B7280" strokeWidth="2.4" strokeLinecap="round" /><circle cx="40" cy="6" r="3.4" fill="#E5E7EB" {...st} strokeWidth="1.4" />
+    <path d="M19 19 H45 L47 51 Q47 56 42 56 H22 Q17 56 17 51 Z" fill={color} {...st} />
+    <rect x="21" y="34" width="22" height="14" rx="3" fill="#FFFFFF33" {...st} strokeWidth="1.4" />
+    <path d="M19 26 H45" stroke={INK_DIBUJO} strokeWidth="1.6" />
+    <path d="M17 24 Q8 34 14 46" fill="none" stroke={INK_DIBUJO} strokeWidth="2.2" strokeLinecap="round" />
+  </>);
+  else if (n.includes("accesor") || n.includes("tee") || n.includes("complement")) d = (<>
+    {defs}
+    <ellipse cx="32" cy="58" rx="12" ry="3" fill="#0000001A" />
+    <circle cx="32" cy="17" r="11" fill="url(#dfBola)" {...st} />
+    <path d="M20 28 H44 L36 38 V56 H28 V38 Z" fill={color} {...st} />
+    <path d="M24 16 Q26 10 31 9" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
+  </>);
+  else d = <circle cx="32" cy="32" r="18" fill={color} {...st} />;
+  return <svg viewBox="0 0 64 64" width="68" height="68" aria-hidden="true">{n.includes("bola") ? null : defs}{d}</svg>;
 }
+
 function VentaRapida({ categorias, onAbrir }) {
   const destacadas = categorias.datos.slice(0, 4);
   return (
