@@ -714,7 +714,7 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
       {abierto && <div className="fixed inset-0 bg-black/40 z-30 lg:hidden" onClick={() => setAbierto(false)} />}
       <aside
         className={cx(
-          "fixed lg:static inset-y-0 left-0 z-40 w-64 flex-shrink-0 text-[#111827] bg-white border-r border-[#E5E7EB] flex flex-col transition-transform",
+          "fixed lg:sticky lg:top-0 lg:h-screen lg:self-start inset-y-0 left-0 z-40 w-64 flex-shrink-0 text-[#111827] bg-white border-r border-[#E5E7EB] flex flex-col transition-transform",
           abierto ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         )}
         
@@ -728,7 +728,7 @@ function Sidebar({ vista, setVista, abierto, setAbierto, currentUser, userRole }
           <p className="text-[10.5px] mt-3 uppercase tracking-[0.2em] font-semibold text-[#6B7280]">Proshop &amp; Recepción</p>
           <div className="mt-5 h-px" style={{ background: `linear-gradient(90deg, ${GOLD_SOFT}, transparent)` }} />
         </div>
-        <nav className="flex-1 overflow-y-auto px-3 space-y-6 mt-2">
+        <nav className="flex-1 min-h-0 overflow-y-auto px-3 space-y-6 mt-2">
           {NAV_GROUPS.map((g0) => { const g = { ...g0, items: g0.items.filter((it) => (!it.soloSuper || userRole === "superadmin") && (!it.roles || it.roles.includes(userRole))) }; return (
             <div key={g.label}>
               <p className="text-[#9CA3AF] text-[10px] font-semibold uppercase tracking-[0.14em] px-3.5 mb-2">{g.label}</p>
